@@ -73,7 +73,7 @@ luish: 1: __luish_internal plugin: coll/needy: option key is required
 status 1
 needy: 
 status 0
-luish: 1: __luish_internal plugin: usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [SOURCE...], plugin fetch [-q] [SOURCE...], plugin check [-q]
+luish: 1: __luish_internal plugin: usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [--offline|--reuse[=AGE]] [SOURCE...], plugin fetch [-q] [--reuse[=AGE]] [SOURCE...], plugin check [-q]
     __luish_internal plugin load x=1 greet; echo "status $?"
 status 2
 --- errors in plugin.toml and config.toml

@@ -1626,9 +1626,16 @@ no plugin completer, as luish's own completer skips it as a
   lock, and a fetch of all the sources (no names, nothing failed) writes `updates.toml` in the cache directory
   (`updates_path`): each source with a newer commit, as in the lock, with the commit it was `locked` at, so a reader
   can tell an update recorded from one already applied (the lock no longer at `locked`) without `plugin update`
-  having to touch the file. Its time is when the last full fetch ran. Nothing reads it yet: it is for a periodic
-  background fetch that warns of updates (Phase 11). A GitHub source that moved also gets a `compare` link
-  (`compare_url`).
+  having to touch the file; a source that isn't locked has no `locked`, and is newer only while it still isn't. Its
+  time is when the last full fetch ran (it is touched even when its text doesn't change). `fetched_updates` reads it
+  back, keeping only the commits that are still newer, with its age. `plugin update --offline` and `--reuse[=AGE]`
+  (`Trust`, parsed in `mod.rs`; `parse_age`) resolve with `Fetching::Offline(names)`, where `Resolver::root` takes a
+  fresh source's commit from `Resolver::fetched` (those commits), else from the lock, and never runs git: a source
+  with neither, or whose checkout is gone, is `missing`. `resolve_newest` decides: `--offline` without a record, or
+  with something missing, is an error; `--reuse` falls back to fetching (`Fetching::Update`) if the record is too old
+  or something is missing. `sync` and `fetch_updates` share `resolve_git` (an `Outcome`). A periodic background
+  `plugin fetch -q --reuse=AGE` that warns of updates is to come (Phase 11). A GitHub source that moved also gets a
+  `compare` link (`compare_url`).
 - **Releases of a source** (`release = "luish"`, `GitRef::Release`): the ref holds the running luish's `X.Y`
   (`luish_minor`), so it is in pins and the lock as `release = "X.Y"`, and after an upgrade the pin no longer matches
   and the source must be synced again, as `std` must. `fetch::release_tag` lists `refs/tags/v*` with

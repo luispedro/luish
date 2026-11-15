@@ -140,7 +140,8 @@ Update available: smarty-prompt 8a1c0de..3f00c2d (smarty-prompt)
 
 `plugin fetch` goes one step further: it downloads and installs the newest commits, as `plugin update` does, but
 leaves `plugins.lock` (and so the plugins your shells load) as it is. A later `plugin update` then moves the lock
-without having to download them.
+without having to download them, and `plugin update --offline` applies what the last `plugin fetch` found without
+asking the sources at all (so it works without a network, and doesn't pick up anything newer).
 
 ```console
 $ plugin fetch
@@ -157,6 +158,11 @@ unless a source couldn't be checked (or fetched). All four commands take `-q` (o
 `--quiet`): `plugin sync` and `plugin update` then print only errors,
 `plugin check` only the sources that can be updated or aren't installed, and `plugin fetch` only those that can be
 updated.
+
+To avoid asking the sources again so soon after a fetch, `plugin fetch` and `plugin update` take `--reuse=AGE`
+(`--reuse` alone is `--reuse=15m`): if the last `plugin fetch` of all the sources ran at most `AGE` ago, they use what
+it found, as `--offline` does (`plugin fetch` just repeats its report), and otherwise fetch. `AGE` is a number of
+seconds, or of minutes, hours, days or weeks with `m`, `h`, `d` or `w`.
 
 On a terminal, the output is coloured with the colour scheme in use: the
 styles `plugin.name` (plugin and source names), `plugin.ok`, `plugin.update`,

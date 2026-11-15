@@ -35,7 +35,7 @@
 //! `plugin load` resolve with the pins, without the network.
 
 use super::ui::{Kind as Paint, Ui};
-use super::{Found, Kind, OptValue, PluginOptions, fetch};
+use super::{Found, Kind, OptValue, PluginOptions, Trust, fetch};
 pub(super) use crate::config::toml_str;
 use crate::config::{in_order, line_of, report, tilde};
 use crate::interactive::to_path;
@@ -1022,6 +1022,9 @@ fn lock_path(sh: &Shell) -> Option<Vec<u8>> {
 struct Lock {
     pins: Vec<Pin>,
     declared: Vec<Declared>,
+    /// For each pin of `updates.toml` (`updates_path`), the commit that
+    /// `plugins.lock` had (`locked`), if any.
+    previous: Vec<Option<String>>,
 }
 
 /// Why the lock can't be used. With `newer`, it must not be rewritten.
@@ -1073,9 +1076,13 @@ fn read_lock(file: &[u8]) -> Result<Lock, LockError> {
             }
         };
         for s in sources {
+            let previous = field(&s, "locked");
             match (field(&s, "url"), gitref(&s), field(&s, "commit")) {
-                (Some(url), Some(at), Some(commit)) if fetch::is_hash(&commit) => {
-                    lock.pins.push(Pin { url, at, commit })
+                (Some(url), Some(at), Some(commit))
+                    if fetch::is_hash(&commit) && previous.as_deref().is_none_or(fetch::is_hash) =>
+                {
+                    lock.pins.push(Pin { url, at, commit });
+                    lock.previous.push(previous);
                 }
                 _ => return Err(bad(format!("line {}: bad source", at(s.span.start)))),
             }
@@ -1268,6 +1275,10 @@ enum Fetching {
     /// Also the newest commits of the named sources, or of all if none are
     /// named (`plugin update`).
     Update(Vec<String>),
+    /// Never, but the commits that the last `plugin fetch` fetched
+    /// (`Resolver::fetched`) for the named sources, or for all (`plugin
+    /// update --offline`, and `--reuse`).
+    Offline(Vec<String>),
 }
 
 /// A plugin whose dependencies are being resolved.
@@ -1284,6 +1295,8 @@ struct Resolver<'a> {
     data: Option<Vec<u8>>,
     locked: Vec<Pin>,
     fetching: Fetching,
+    /// The commits to take with `Fetching::Offline`, before the locked ones.
+    fetched: Vec<Pin>,
     /// The pins used, with their sources' labels.
     used: Vec<(Pin, String)>,
     /// The names given to `plugin update` that named a source.
@@ -1297,7 +1310,8 @@ struct Resolver<'a> {
     problems: Vec<Problem>,
     /// What only `plugin sync` and `plugin check` report.
     warnings: Vec<Problem>,
-    /// The sources that aren't installed (with `Fetching::No`).
+    /// The sources that aren't installed (with `Fetching::No`), or weren't
+    /// fetched (`Fetching::Offline`).
     missing: Vec<String>,
     /// The manifests of local plugins read or looked for, for the startup
     /// cache.
@@ -1322,6 +1336,7 @@ impl<'a> Resolver<'a> {
             data,
             locked,
             fetching,
+            fetched: Vec::new(),
             used: Vec::new(),
             updated: Vec::new(),
             done: Vec::new(),
@@ -1336,6 +1351,11 @@ impl<'a> Resolver<'a> {
             check_options: true,
             ui: Ui::plain(),
         }
+    }
+
+    /// Whether git sources may be fetched.
+    fn fetches(&self) -> bool {
+        matches!(self.fetching, Fetching::Missing | Fetching::Update(_))
     }
 
     /// Says what is being done to the source `label` (`Fetching`,
@@ -1437,7 +1457,9 @@ impl<'a> Resolver<'a> {
                     return Err(());
                 };
                 let fresh = match &self.fetching {
-                    Fetching::Update(names) => names.is_empty() || names.iter().any(|n| n == key),
+                    Fetching::Update(names) | Fetching::Offline(names) => {
+                        names.is_empty() || names.iter().any(|n| n == key)
+                    }
                     _ => false,
                 };
                 if fresh && !self.updated.iter().any(|n| n == key) {
@@ -1446,13 +1468,17 @@ impl<'a> Resolver<'a> {
                 let same = |p: &Pin| p.url == *url && p.at == *at;
                 let pinned = match self.used.iter().find(|(p, _)| same(p)) {
                     Some((p, _)) => Some(p.commit.clone()),
+                    None if fresh && !self.fetches() => (self.fetched.iter())
+                        .chain(&self.locked)
+                        .find(|p| same(p))
+                        .map(|p| p.commit.clone()),
                     None if fresh => None,
                     None => self.locked.iter().find(|p| same(p)).map(|p| p.commit.clone()),
                 };
                 let mut fetched = false;
                 let commit = match pinned {
                     Some(c) => c,
-                    None if self.fetching == Fetching::No => {
+                    None if !self.fetches() => {
                         self.missing.push(source.label.clone());
                         return Err(());
                     }
@@ -1482,7 +1508,7 @@ impl<'a> Resolver<'a> {
                 }
                 let dir = fetch::checkout(&data, url, &commit);
                 if !crate::sys::is_dir(&dir) {
-                    if self.fetching == Fetching::No {
+                    if !self.fetches() {
                         self.missing.push(source.label.clone());
                         return Err(());
                     }
@@ -2168,27 +2194,36 @@ fn provides(enabled: &[Resolved], label: &str) -> String {
     }
 }
 
-/// `plugin sync` (`update` is `None`) and `plugin update [NAME...]`: resolves
-/// the enabled plugins and the plugins of the available sources, fetching
-/// what is missing (and, for `update`, the newest commits), and writes
-/// `plugins.lock`. Unless `quiet`, says what it fetches, the sources whose
-/// commits changed (with a link to see the changes, for GitHub's), and what
-/// the lock holds.
-pub fn sync(sh: &mut Shell, cmd: &[u8], update: Option<&[Vec<u8>]>, quiet: bool) -> ExecResult {
-    let (config, lock, old) = match read_state(sh, cmd) {
-        Ok(state) => state,
-        Err(status) => return Ok(status),
-    };
-    let fetching = match update {
-        None => Fetching::Missing,
-        Some(names) => Fetching::Update(names.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect()),
-    };
-    let ui = if quiet { Ui::plain() } else { Ui::new(sh) };
-    let mut r = Resolver::new(sh, &config, old.clone(), fetching);
-    r.verbose = !quiet;
+/// What resolving gives `plugin sync`, `plugin update` and `plugin fetch`.
+struct Outcome {
+    enabled: Vec<Resolved>,
+    used: Vec<(Pin, String)>,
+    declared: Vec<Declared>,
+    problems: Vec<Problem>,
+    warnings: Vec<Problem>,
+    missing: Vec<String>,
+    /// Whether to stop (the enabled plugins had problems, a name isn't a
+    /// git source, or git was interrupted).
+    failed: bool,
+    ui: Ui,
+}
+
+/// Resolves everything (`resolve_all`) against the pins `old`, fetching as
+/// `fetching` says (with `fetched` for `Fetching::Offline`).
+fn resolve_git(
+    sh: &mut Shell,
+    config: &Config,
+    old: &[Pin],
+    (fetching, fetched): (Fetching, Vec<Pin>),
+    verbose: bool,
+    ui: Ui,
+) -> Outcome {
+    let mut r = Resolver::new(sh, config, old.to_vec(), fetching);
+    r.fetched = fetched;
+    r.verbose = verbose;
     r.ui = ui;
-    let (enabled, mut failed) = resolve_all(&mut r, &config);
-    if let Fetching::Update(names) = &r.fetching {
+    let (enabled, mut failed) = resolve_all(&mut r, config);
+    if let Fetching::Update(names) | Fetching::Offline(names) = &r.fetching {
         for n in names {
             if !r.updated.contains(n) {
                 r.problems.push(Problem {
@@ -2199,15 +2234,109 @@ pub fn sync(sh: &mut Shell, cmd: &[u8], update: Option<&[Vec<u8>]>, quiet: bool)
             }
         }
     }
-    failed |= r.interrupted;
-    let (used, problems, warnings, ui) = (r.used, r.problems, r.warnings, r.ui);
-    let declared = r.declared;
+    Outcome {
+        enabled,
+        failed: failed || r.interrupted,
+        used: r.used,
+        declared: r.declared,
+        problems: r.problems,
+        warnings: r.warnings,
+        missing: r.missing,
+        ui: r.ui,
+    }
+}
+
+/// Resolves for `plugin update NAME...` and `plugin fetch NAME...`: from the
+/// commits that the last full `plugin fetch` fetched, if `trust` allows it,
+/// and then with how long ago it ran; else fetching the newest commits.
+/// `Err` (the status) once the problem is reported.
+fn resolve_newest(
+    sh: &mut Shell,
+    cmd: &[u8],
+    (config, old): (&Config, &[Pin]),
+    names: &[String],
+    trust: Trust,
+    quiet: bool,
+) -> Result<(Outcome, Option<u64>), i32> {
+    let ui = |sh: &Shell| if quiet { Ui::plain() } else { Ui::new(sh) };
+    let record = match trust {
+        Trust::Never => None,
+        _ => fetched_updates(sh, old),
+    };
+    let use_record = match (trust, &record) {
+        (Trust::Always, None) => {
+            sh.berr(cmd, "no updates fetched (run plugin fetch first)");
+            return Err(1);
+        }
+        (Trust::Always, Some(_)) => true,
+        (Trust::Within(max), Some((_, age))) => age <= &max,
+        _ => false,
+    };
+    if let (true, Some((fetched, age))) = (use_record, record) {
+        let offline = (Fetching::Offline(names.to_vec()), fetched);
+        let mut o = resolve_git(sh, config, old, offline, false, ui(sh));
+        if o.missing.is_empty() {
+            return Ok((o, Some(age)));
+        }
+        if trust == Trust::Always {
+            o.missing.sort();
+            o.missing.dedup();
+            let msg = format!(
+                "not fetched: {} (run plugin fetch, or plugin update without --offline)",
+                o.missing.join(", ")
+            );
+            sh.berr(cmd, msg);
+            return Err(1);
+        }
+    }
+    let online = (Fetching::Update(names.to_vec()), Vec::new());
+    Ok((resolve_git(sh, config, old, online, !quiet, ui(sh)), None))
+}
+
+/// `plugin sync` (`update` is `None`) and `plugin update [NAME...]`: resolves
+/// the enabled plugins and the plugins of the available sources, fetching
+/// what is missing (and, for `update`, the newest commits, or with `trust`,
+/// those of the last `plugin fetch`), and writes `plugins.lock`. Unless
+/// `quiet`, says what it fetches, the sources whose commits changed (with a
+/// link to see the changes, for GitHub's), and what the lock holds.
+pub fn sync(sh: &mut Shell, cmd: &[u8], update: Option<&[Vec<u8>]>, trust: Trust, quiet: bool) -> ExecResult {
+    let (config, lock, old) = match read_state(sh, cmd) {
+        Ok(state) => state,
+        Err(status) => return Ok(status),
+    };
+    let (outcome, age) = match update {
+        None => {
+            let ui = if quiet { Ui::plain() } else { Ui::new(sh) };
+            let missing = (Fetching::Missing, Vec::new());
+            (resolve_git(sh, &config, &old, missing, !quiet, ui), None)
+        }
+        Some(names) => {
+            let names: Vec<String> = names.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect();
+            match resolve_newest(sh, cmd, (&config, &old), &names, trust, quiet) {
+                Ok(r) => r,
+                Err(status) => return Ok(status),
+            }
+        }
+    };
+    let Outcome {
+        enabled,
+        used,
+        declared,
+        problems,
+        warnings,
+        failed,
+        ui,
+        ..
+    } = outcome;
     print_problems(sh, Some(cmd), &warnings);
     print_problems(sh, Some(cmd), &problems);
     if failed {
         return Ok(1);
     }
-    let mut out = String::new();
+    let mut out = match age {
+        Some(age) if !quiet => ui.line(&[(Paint::Dim, &format!("Using the updates fetched {}", ago(age)))]),
+        _ => String::new(),
+    };
     let mut moved = 0;
     for (pin, label) in &used {
         let what = provides(&enabled, label);
@@ -2393,19 +2522,20 @@ pub fn check(sh: &mut Shell, cmd: &[u8], quiet: bool) -> ExecResult {
     Ok(status)
 }
 
-/// The record of the last full `plugin fetch`: the git sources that have a
-/// newer commit than `plugins.lock`, fetched and installed. Its time is when
-/// it ran.
+/// The record of the last full `plugin fetch`: the git sources whose newest
+/// commit `plugins.lock` doesn't have, fetched and installed. Its time is
+/// when it ran.
 fn updates_path(sh: &Shell) -> Option<Vec<u8>> {
     let mut p = crate::startcache::cache_dir(sh)?;
     p.extend_from_slice(b"/plugins/updates.toml");
     Some(p)
 }
 
-/// The text of [`updates_path`]: each source with an update, as in
-/// `plugins.lock`, with the commit it is locked at (`locked`), so that an
-/// update recorded is one only while the lock is still at that commit.
-fn updates_text(updates: &[(&Pin, &str)]) -> String {
+/// The text of [`updates_path`]: each source with a newer commit, as in
+/// `plugins.lock`, with the commit it is locked at (`locked`, none for a
+/// source that isn't locked), so that a commit recorded is newer only while
+/// the lock is still where it was.
+fn updates_text(updates: &[(&Pin, Option<&str>)]) -> String {
     let mut out = String::from("# Written by luish (plugin fetch). Don't edit.\n");
     out.push_str(&format!("version = {LOCK_VERSION}\n"));
     for (p, locked) in updates {
@@ -2413,64 +2543,104 @@ fn updates_text(updates: &[(&Pin, &str)]) -> String {
         if let Some((k, v)) = p.at.field() {
             out.push_str(&format!("{k} = {}\n", toml_str(v)));
         }
-        out.push_str(&format!("locked = {}\n", toml_str(locked)));
+        if let Some(l) = locked {
+            out.push_str(&format!("locked = {}\n", toml_str(l)));
+        }
         out.push_str(&format!("commit = {}\n", toml_str(&p.commit)));
     }
     out
 }
 
-/// `plugin fetch [-q] [NAME...]`: fetches and installs the newest commits, as
-/// `plugin update` does, but leaves `plugins.lock` alone, so that a later
-/// `plugin update` has them already. Says, as `plugin check` does, which
+/// The commits that the last full `plugin fetch` fetched and that the pins
+/// `old` (of `plugins.lock`) don't have yet: those of the sources still
+/// locked where they were then, and of those that weren't locked and still
+/// aren't. With how many seconds ago it ran; `None` if there is no record.
+fn fetched_updates(sh: &Shell, old: &[Pin]) -> Option<(Vec<Pin>, u64)> {
+    let file = updates_path(sh)?;
+    let modified = std::fs::metadata(to_path(&file)).ok()?.modified().ok()?;
+    let age = modified.elapsed().map_or(0, |d| d.as_secs());
+    let lock = read_lock(&file).ok()?;
+    let pins = (lock.pins.into_iter().zip(lock.previous))
+        .filter(|(p, previous)| {
+            let now = old.iter().find(|o| o.url == p.url && o.at == p.at);
+            now.map(|o| &o.commit) == previous.as_ref()
+        })
+        .map(|(p, _)| p)
+        .collect();
+    Some((pins, age))
+}
+
+/// `N seconds ago`, `N minutes ago`, and so on.
+fn ago(secs: u64) -> String {
+    let (n, unit) = match secs {
+        0..60 => (secs, "second"),
+        60..3600 => (secs / 60, "minute"),
+        3600..86400 => (secs / 3600, "hour"),
+        _ => (secs / 86400, "day"),
+    };
+    format!("{} ago", count(n as usize, unit))
+}
+
+/// `plugin fetch [-q] [--reuse[=AGE]] [NAME...]`: fetches and installs the
+/// newest commits, as `plugin update` does, but leaves `plugins.lock`
+/// alone, so that a later `plugin update` has them already (and `plugin
+/// update --offline` needs no network). Says, as `plugin check` does, which
 /// sources have a newer commit than the locked one (with `quiet`, only
-/// those). A fetch of all the sources records those in [`updates_path`].
-/// The status is 0 unless something couldn't be fetched.
-pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], quiet: bool) -> ExecResult {
+/// those). A fetch of all the sources records the newer commits in
+/// [`updates_path`]; with `trust`, a recent enough record is shown instead
+/// of fetching. The status is 0 unless something couldn't be fetched.
+pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], trust: Trust, quiet: bool) -> ExecResult {
     let (config, _, old) = match read_state(sh, cmd) {
         Ok(state) => state,
         Err(status) => return Ok(status),
     };
     let names: Vec<String> = names.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect();
-    let all = names.is_empty();
-    let ui = Ui::new(sh);
-    let mut r = Resolver::new(sh, &config, old.clone(), Fetching::Update(names.clone()));
-    r.verbose = !quiet;
-    r.ui = ui;
-    let (enabled, mut failed) = resolve_all(&mut r, &config);
-    for n in &names {
-        if !r.updated.contains(n) {
-            r.problems.push(Problem {
-                loc: None,
-                msg: format!("{n}: no such git source"),
-            });
-            failed = true;
-        }
+    let (outcome, age) = match resolve_newest(sh, cmd, (&config, &old), &names, trust, quiet) {
+        Ok(r) => r,
+        Err(status) => return Ok(status),
+    };
+    let Outcome {
+        enabled,
+        used,
+        problems,
+        warnings,
+        failed,
+        mut ui,
+        ..
+    } = outcome;
+    // In colour even with `-q`, which prints the updates.
+    if quiet {
+        ui = Ui::new(sh);
     }
-    failed |= r.interrupted;
-    let (used, problems, warnings, ui) = (r.used, r.problems, r.warnings, r.ui);
     print_problems(sh, Some(cmd), &warnings);
     print_problems(sh, Some(cmd), &problems);
     if failed {
         return Ok(1);
     }
-    let mut out = String::new();
-    let mut updates = Vec::new();
-    let (mut fixed, mut new) = (0, 0);
+    let mut out = match age {
+        Some(age) if !quiet => ui.line(&[(Paint::Dim, &format!("Using the updates fetched {}", ago(age)))]),
+        _ => String::new(),
+    };
+    let mut record = Vec::new();
+    let (mut newer, mut fixed, mut new) = (0, 0, 0);
     for (pin, label) in &used {
         let what = provides(&enabled, label);
         let at = format!("at {}", short(&pin.commit));
-        let line = match old.iter().find(|p| p.url == pin.url && p.at == pin.at) {
+        let (line, update) = match old.iter().find(|p| p.url == pin.url && p.at == pin.at) {
             None => {
                 new += 1;
-                ui.line(&[
+                record.push((pin, None));
+                let line = ui.line(&[
                     (Paint::Warn, "Not locked:"),
                     (Paint::Name, label),
                     (Paint::Dim, &at),
                     (Paint::Dim, &what),
-                ])
+                ]);
+                (line, false)
             }
             Some(p) if p.commit != pin.commit => {
-                updates.push((pin, p.commit.as_str()));
+                newer += 1;
+                record.push((pin, Some(p.commit.as_str())));
                 let range = format!("{}..{}", short(&p.commit), short(&pin.commit));
                 let mut line = ui.line(&[
                     (Paint::Update, "Update fetched:"),
@@ -2481,33 +2651,44 @@ pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], quiet: bool)
                 if let Some(link) = compare_url(&pin.url, &p.commit, &pin.commit) {
                     line.push_str(&format!("   {}\n", ui.paint(Paint::Dim, &link)));
                 }
-                line
+                (line, true)
             }
             Some(_) if matches!(pin.at, GitRef::Rev(_)) => {
                 fixed += 1;
-                ui.line(&[
+                let line = ui.line(&[
                     (Paint::Ok, "Pinned:"),
                     (Paint::Name, label),
                     (Paint::Dim, &at),
                     (Paint::Dim, &what),
-                ])
+                ]);
+                (line, false)
             }
-            Some(_) => ui.line(&[
-                (Paint::Ok, "Up to date:"),
-                (Paint::Name, label),
-                (Paint::Dim, &at),
-                (Paint::Dim, &what),
-            ]),
+            Some(_) => {
+                let line = ui.line(&[
+                    (Paint::Ok, "Up to date:"),
+                    (Paint::Name, label),
+                    (Paint::Dim, &at),
+                    (Paint::Dim, &what),
+                ]);
+                (line, false)
+            }
         };
-        if !quiet || updates.last().is_some_and(|(p, _)| std::ptr::eq(*p, pin)) {
+        if !quiet || update {
             out.push_str(&line);
         }
     }
-    if let (true, Some(file)) = (all, updates_path(sh))
-        && let Err(e) = write_file(&file, &updates_text(&updates))
-    {
-        sh.berr(cmd, e);
-        return Ok(1);
+    // Only a fetch of everything is a record (rewritten even if the same,
+    // for its time).
+    if let (true, None, Some(file)) = (names.is_empty(), age, updates_path(sh)) {
+        let r = write_file(&file, &updates_text(&record)).and_then(|_| {
+            let f = std::fs::File::options().write(true).open(to_path(&file));
+            f.and_then(|f| f.set_modified(std::time::SystemTime::now()))
+                .map_err(|e| format!("cannot write {}: {e}", String::from_utf8_lossy(&file)))
+        });
+        if let Err(e) = r {
+            sh.berr(cmd, e);
+            return Ok(1);
+        }
     }
     if !quiet {
         let sources = count(used.len(), "git source");
@@ -2519,7 +2700,7 @@ pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], quiet: bool)
             0 => String::new(),
             n => format!(", {n} not locked"),
         };
-        out.push_str(&match (updates.len(), new) {
+        out.push_str(&match (newer, new) {
             _ if used.is_empty() => ui.line(&[(Paint::Dim, "No git sources to fetch")]),
             (0, 0) => ui.line(&[(Paint::Ok, &format!("{sources} up to date{pinned}"))]),
             (n, _) => ui.line(&[(

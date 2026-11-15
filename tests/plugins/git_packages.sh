@@ -5,7 +5,9 @@
 # isn't written until they are. `plugin check` says which sources have newer
 # commits, without changing anything; `plugin fetch` fetches and installs
 # them, without changing plugins.lock, and records which sources it found
-# updates for. `-q` makes `sync` and `update` quiet.
+# updates for; `--reuse[=AGE]` takes that record instead of git if it is
+# recent enough, and `plugin update --offline` applies it, without git. `-q`
+# makes `sync` and `update` quiet.
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b
 export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
 C=$HOME/.config/luish
@@ -64,19 +66,39 @@ grep -c '^commit' "$C/plugins.lock"
 cmd '__luish_internal plugin check -q; echo "status $?"'
 cmd '__luish_internal plugin fetch -q; echo "status $?"'
 cmd '__luish_internal plugin fetch nosuch; echo "status $?"'
+echo '--- --reuse: a fetched commit that is gone is fetched again'
+records=.cache/luish/plugins/updates.toml
+fetched=$(echo .local/share/luish/plugins/src/single-*/d602*)
+mv "$fetched" fetched.away
+cmd '__luish_internal plugin update --offline single; echo "status $?"'
+cmd '__luish_internal plugin fetch --reuse; echo "status $?"'
+ls "$fetched" >/dev/null && rm -rf fetched.away
+echo '--- --reuse: the last fetch, if recent enough, without git'
+touch -d '10 minutes ago' "$records"
+mv single single.away
+cmd '__luish_internal plugin fetch --reuse=1h; echo "status $?"'
+cmd '__luish_internal plugin fetch -q --reuse=1h; echo "status $?"'
+cmd '__luish_internal plugin fetch --reuse=600x; echo "status $?"'
+cmd '__luish_internal plugin sync --reuse; echo "status $?"' | tail -1
+$SH -c '__luish_internal plugin fetch --reuse=5m; echo "status $?"' 2>&1 | grep -e "^$SH" -e status | sed "s|$SH|luish|; s|$HOME|~|g"
 echo '--- plugin sync does not move a pinned source'
 cmd '__luish_internal plugin sync; echo "status $?"'
 cmd '__luish_internal plugin sync -q; echo "status $?"'
 cmd '__luish_internal plugin sync -q extra; echo "status $?"'
 run 'true'
-echo '--- plugin update does'
-cmd '__luish_internal plugin update single; echo "status $?"'
+echo '--- plugin update does (--offline: from the last fetch, without git)'
+cmd '__luish_internal plugin update --offline nosuch; echo "status $?"'
+cmd '__luish_internal plugin update --offline single; echo "status $?"'
+mv single.away single
 run 'true'
 cmd '__luish_internal plugin update; echo "status $?"'
 cmd '__luish_internal plugin check; echo "status $?"'
 cmd '__luish_internal plugin update nosuch; echo "status $?"'
+cmd '__luish_internal plugin update --offline; echo "status $?"'
 cmd '__luish_internal plugin fetch -q; echo "status $?"'
 sed "s|$HOME|~|g" .cache/luish/plugins/updates.toml
+rm "$records"
+cmd '__luish_internal plugin update --offline; echo "status $?"'
 echo '--- a removed data directory: not installed, and synced again at the same commit'
 rm -rf .local/share/luish
 run 'true'

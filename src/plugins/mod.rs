@@ -239,7 +239,8 @@ pub fn complete(sh: &mut Shell, words: &[Vec<u8>], index: usize) -> Result<Compl
 }
 
 const USAGE: &str = "usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., \
-                     plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [SOURCE...], plugin fetch [-q] [SOURCE...], plugin check [-q]";
+                     plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [--offline|--reuse[=AGE]] [SOURCE...], \
+                     plugin fetch [-q] [--reuse[=AGE]] [SOURCE...], plugin check [-q]";
 
 /// The `plugin` built-in (interactive shells only, like `help`).
 pub fn plugin(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
@@ -249,8 +250,8 @@ pub fn plugin(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
 /// `plugin load NAME|PATH [OPTION=VALUE...]...`, `plugin load -c CODE NAME`, `plugin list-loaded`, `plugin list-available
 /// [-a]`, `plugin unload NAME...`, `plugin run FILE|-c CODE [ARG...]`,
 /// `plugin add [-y] PLUGIN [NAME]`, `plugin
-/// sync [-q]`, `plugin update [-q] [SOURCE...]`, `plugin fetch [-q] [SOURCE...]` and `plugin check [-q]`, also
-/// available as `__luish_internal
+/// sync [-q]`, `plugin update [-q] [--offline|--reuse[=AGE]] [SOURCE...]`, `plugin fetch [-q] [--reuse[=AGE]]
+/// [SOURCE...]` and `plugin check [-q]`, also available as `__luish_internal
 /// plugin`. `name` is the command, for error messages.
 ///
 /// `plugin restore NAME PATH [OPTION=VALUE...]`, which `savestate` prints,
@@ -321,14 +322,28 @@ pub fn run(sh: &mut Shell, name: &[u8], argv: &[Vec<u8>]) -> ExecResult {
             Ok(sh.out_status(&out))
         }
         Some(sub @ (b"sync" | b"update" | b"fetch")) => {
-            let quiet = args
-                .iter()
-                .take_while(|a| matches!(a.as_slice(), b"-q" | b"--quiet"))
-                .count();
-            match (sub, &args[quiet..]) {
-                (b"sync", []) => sync(sh, name, None, quiet > 0),
-                (b"update", names) => sync(sh, name, Some(names), quiet > 0),
-                (b"fetch", names) => prefetch(sh, name, names, quiet > 0),
+            let (mut quiet, mut trust, mut i) = (false, Trust::Never, 0);
+            while let Some(a) = args.get(i) {
+                match a.as_slice() {
+                    b"-q" | b"--quiet" => quiet = true,
+                    b"--offline" if sub == b"update" => trust = Trust::Always,
+                    b"--reuse" if sub != b"sync" => trust = Trust::Within(DEFAULT_REUSE),
+                    a if sub != b"sync" && a.starts_with(b"--reuse=") => match parse_age(&a[8..]) {
+                        Some(secs) => trust = Trust::Within(secs),
+                        None => {
+                            let age = String::from_utf8_lossy(&a[8..]);
+                            sh.berr(name, format!("--reuse={age}: bad age (such as 30s, 15m, 2h, 7d or 1w)"));
+                            return Ok(2);
+                        }
+                    },
+                    _ => break,
+                }
+                i += 1;
+            }
+            match (sub, &args[i..]) {
+                (b"sync", []) => sync(sh, name, None, trust, quiet),
+                (b"update", names) => sync(sh, name, Some(names), trust, quiet),
+                (b"fetch", names) => prefetch(sh, name, names, trust, quiet),
                 _ => {
                     sh.berr(name, USAGE);
                     Ok(2)
@@ -357,6 +372,39 @@ pub fn run(sh: &mut Shell, name: &[u8], argv: &[Vec<u8>]) -> ExecResult {
             Ok(2)
         }
     }
+}
+
+/// How far `plugin update` and `plugin fetch` trust what the last `plugin
+/// fetch` of all the sources fetched, instead of asking the sources.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Trust {
+    /// Never: the default.
+    Never,
+    /// If it ran at most this many seconds ago, and has every source
+    /// (`--reuse`); else as `Never`.
+    Within(u64),
+    /// Always (`plugin update --offline`): an error without one, or if a
+    /// source wasn't fetched.
+    Always,
+}
+
+/// `--reuse` without an age: 15 minutes.
+const DEFAULT_REUSE: u64 = 15 * 60;
+
+/// The seconds in the age `AGE` of `--reuse=AGE`: a number, then `s` (the
+/// default), `m`, `h`, `d` or `w`.
+fn parse_age(age: &[u8]) -> Option<u64> {
+    let digits = age.iter().take_while(|c| c.is_ascii_digit()).count();
+    let n: u64 = std::str::from_utf8(&age[..digits]).ok()?.parse().ok()?;
+    let unit = match &age[digits..] {
+        b"" | b"s" => 1,
+        b"m" => 60,
+        b"h" => 3600,
+        b"d" => 86400,
+        b"w" => 7 * 86400,
+        _ => return None,
+    };
+    n.checked_mul(unit)
 }
 
 /// The arguments `OPTION=VALUE` of `plugin load` (and `plugin restore`).
@@ -1201,30 +1249,30 @@ fn run_rhai(sh: &mut Shell, cmd: &[u8], _: &[Vec<u8>]) -> ExecResult {
 
 /// `plugin sync` and `plugin update`.
 #[cfg(feature = "plugins")]
-fn sync(sh: &mut Shell, cmd: &[u8], update: Option<&[Vec<u8>]>, quiet: bool) -> ExecResult {
+fn sync(sh: &mut Shell, cmd: &[u8], update: Option<&[Vec<u8>]>, trust: Trust, quiet: bool) -> ExecResult {
     if sh.no_plugins {
         return Ok(0);
     }
-    package::sync(sh, cmd, update, quiet)
+    package::sync(sh, cmd, update, trust, quiet)
 }
 
 #[cfg(not(feature = "plugins"))]
-fn sync(sh: &mut Shell, cmd: &[u8], _: Option<&[Vec<u8>]>, _: bool) -> ExecResult {
+fn sync(sh: &mut Shell, cmd: &[u8], _: Option<&[Vec<u8>]>, _: Trust, _: bool) -> ExecResult {
     sh.berr(cmd, "luish was built without plugin support");
     Ok(1)
 }
 
 /// `plugin fetch`.
 #[cfg(feature = "plugins")]
-fn prefetch(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], quiet: bool) -> ExecResult {
+fn prefetch(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], trust: Trust, quiet: bool) -> ExecResult {
     if sh.no_plugins {
         return Ok(0);
     }
-    package::fetch_updates(sh, cmd, names, quiet)
+    package::fetch_updates(sh, cmd, names, trust, quiet)
 }
 
 #[cfg(not(feature = "plugins"))]
-fn prefetch(sh: &mut Shell, cmd: &[u8], _: &[Vec<u8>], _: bool) -> ExecResult {
+fn prefetch(sh: &mut Shell, cmd: &[u8], _: &[Vec<u8>], _: Trust, _: bool) -> ExecResult {
     sh.berr(cmd, "luish was built without plugin support");
     Ok(1)
 }
@@ -1282,7 +1330,7 @@ pub fn add_to_config(_: &Shell, _: &[u8], _: &str, a: &Addition) -> Result<Strin
 
 /// For the first run: `plugin sync`, with its status.
 pub fn sync_config(sh: &mut Shell) -> i32 {
-    sync(sh, b"plugin", None, false).unwrap_or(1)
+    sync(sh, b"plugin", None, Trust::Never, false).unwrap_or(1)
 }
 
 /// `plugin check`.
@@ -1363,5 +1411,19 @@ mod tests {
         assert_eq!(plugin_name(b"greet.lsh", Kind::Rhai), b"greet.lsh");
         assert_eq!(plugin_name(b"/a/b/greet/", Kind::Dir), b"greet");
         assert_eq!(plugin_name(b"dir.rhai", Kind::Dir), b"dir.rhai");
+    }
+
+    #[test]
+    fn ages() {
+        let age = |s: &str| super::parse_age(s.as_bytes());
+        assert_eq!(age("90"), Some(90));
+        assert_eq!(age("30s"), Some(30));
+        assert_eq!(age("15m"), Some(900));
+        assert_eq!(age("2h"), Some(7200));
+        assert_eq!(age("7d"), Some(7 * 86400));
+        assert_eq!(age("1w"), Some(7 * 86400));
+        for bad in ["", "m", "15x", "1.5h", "-1", "15 m", "99999999999999999999"] {
+            assert_eq!(age(bad), None, "{bad}");
+        }
     }
 }

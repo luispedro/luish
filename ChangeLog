@@ -20,6 +20,10 @@ Unreleased
     * exec -c, -a NAME and -l, as in zsh and bash
     * plugin fetch: fetches and installs plugin updates without applying
       them (plugin update then applies them)
+    * plugin update --offline: applies what plugin fetch fetched, without
+      the network
+    * plugin update and plugin fetch --reuse[=AGE]: use the last plugin
+      fetch if it ran at most AGE (by default 15 minutes) ago
 
 Version 0.8.0 2026-11-03 by luispedro
     * Lines typed ahead together at the prompt all run (only the first did)

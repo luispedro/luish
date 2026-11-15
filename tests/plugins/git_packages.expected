@@ -67,7 +67,7 @@ Update available: file://~/single b2201bb..d602781 (single)
 Up to date: coll at 14cfcbd
 1 of 3 git sources can be updated (run plugin update)
 status 0
-luish: 1: __luish_internal plugin: usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [SOURCE...], plugin fetch [-q] [SOURCE...], plugin check [-q]
+luish: 1: __luish_internal plugin: usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [--offline|--reuse[=AGE]] [SOURCE...], plugin fetch [-q] [--reuse[=AGE]] [SOURCE...], plugin check [-q]
     __luish_internal plugin check extra; echo "status $?"
 status 2
 --- plugin fetch installs the newest commits, but the lock stays
@@ -97,16 +97,46 @@ status 0
 luish: 1: __luish_internal plugin: nosuch: no such git source
     __luish_internal plugin fetch nosuch; echo "status $?"
 status 1
+--- --reuse: a fetched commit that is gone is fetched again
+luish: 1: __luish_internal plugin: not fetched: file://~/single (run plugin fetch, or plugin update without --offline)
+    __luish_internal plugin update --offline single; echo "status $?"
+status 1
+Fetching std
+Fetching file://~/single
+Fetching coll
+Up to date: std at d0ea6cf (std/rhai-only)
+Update fetched: file://~/single b2201bb..d602781 (single)
+Up to date: coll at 14cfcbd
+1 of 3 git sources can be updated (run plugin update)
+status 0
+--- --reuse: the last fetch, if recent enough, without git
+Using the updates fetched 10 minutes ago
+Up to date: std at d0ea6cf (std/rhai-only)
+Update fetched: file://~/single b2201bb..d602781 (single)
+Up to date: coll at 14cfcbd
+1 of 3 git sources can be updated (run plugin update)
+status 0
+Update fetched: file://~/single b2201bb..d602781 (single)
+status 0
+luish: 1: __luish_internal plugin: --reuse=600x: bad age (such as 30s, 15m, 2h, 7d or 1w)
+    __luish_internal plugin fetch --reuse=600x; echo "status $?"
+status 2
+status 2
+luish: ~/.config/luish/config.toml: line 7: file://~/single: git fetch failed (status 128)
+status 1
 --- plugin sync does not move a pinned source
 3 git sources locked, 2 plugins enabled: std/rhai-only, single
 status 0
 status 0
-luish: 1: __luish_internal plugin: usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [SOURCE...], plugin fetch [-q] [SOURCE...], plugin check [-q]
+luish: 1: __luish_internal plugin: usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [--offline|--reuse[=AGE]] [SOURCE...], plugin fetch [-q] [--reuse[=AGE]] [SOURCE...], plugin check [-q]
     __luish_internal plugin sync -q extra; echo "status $?"
 status 2
 rhai from std
---- plugin update does
-Fetching file://~/single
+--- plugin update does (--offline: from the last fetch, without git)
+luish: 1: __luish_internal plugin: nosuch: no such git source
+    __luish_internal plugin update --offline nosuch; echo "status $?"
+status 1
+Using the updates fetched 10 minutes ago
 Up to date std at d0ea6cf (std/rhai-only)
 Updating file://~/single b2201bb..d602781 (single)
 Up to date coll at 14cfcbd
@@ -130,9 +160,18 @@ status 0
 luish: 1: __luish_internal plugin: nosuch: no such git source
     __luish_internal plugin update nosuch; echo "status $?"
 status 1
+Using the updates fetched 10 minutes ago
+Up to date std at d0ea6cf (std/rhai-only)
+Up to date file://~/single at d602781 (single)
+Up to date coll at 14cfcbd
+3 git sources locked (none updated), 2 plugins enabled: std/rhai-only, single
+status 0
 status 0
 # Written by luish (plugin fetch). Don't edit.
 version = 1
+luish: 1: __luish_internal plugin: no updates fetched (run plugin fetch first)
+    __luish_internal plugin update --offline; echo "status $?"
+status 1
 --- a removed data directory: not installed, and synced again at the same commit
 luish: plugin sources not installed: file://~/single, std (run plugin sync)
 Installing std at d0ea6cf

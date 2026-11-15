@@ -9,8 +9,8 @@ plugin unload name...
 plugin run file|-c code [arg...]
 plugin add [-y] plugin [name]
 plugin sync [-q]
-plugin update [-q] [source...]
-plugin fetch [-q] [source...]
+plugin update [-q] [--offline|--reuse[=age]] [source...]
+plugin fetch [-q] [--reuse[=age]] [source...]
 plugin check [-q]
 ```
 
@@ -115,9 +115,21 @@ does, but without changing `plugins.lock`, so that a later `plugin update`
 needn't download them; it says, as `plugin check` does, which sources have a
 newer commit than the locked one (`Update fetched`) and which aren't locked
 yet, and, with `-q`, only those that can be updated. A fetch of all the
-sources records the ones that can be updated in
+sources records the newer commits in
 `$XDG_CACHE_HOME/luish/plugins/updates.toml`. Its exit status is 0 unless a
-source couldn't be fetched. Interactive shells load the plugins in
+source couldn't be fetched.
+
+`plugin update --offline` takes, instead of the newest commits, those that
+the last `plugin fetch` of all the sources fetched, without running git:
+it is an error if there was none, or if a source to update wasn't fetched
+then (such as one added to `config.toml` since). A source whose lock has
+moved since that fetch keeps its commit. With `--reuse=age`, `plugin
+update` and `plugin fetch` do the same if that fetch ran at most `age` ago
+(a number of seconds, or of minutes, hours, days or weeks with `m`, `h`, `d`
+or `w`, such as `15m`; 15 minutes without `=age`), and otherwise fetch as
+usual; `plugin fetch` then only says what that fetch found, and they also
+fetch as usual if a source wasn't fetched then. Both then start with
+`Using the updates fetched ... ago`. Interactive shells load the plugins in
 `plugins.enabled` at startup, from the commits in `plugins.lock`, without
 running git. With `--no-plugins`, `plugin load`, `plugin add`, `plugin
 sync`, `plugin update`, `plugin fetch` and `plugin check` do nothing.

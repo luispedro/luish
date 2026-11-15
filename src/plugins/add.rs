@@ -530,7 +530,7 @@ pub fn add(sh: &mut Shell, cmd: &[u8], args: &[Vec<u8>]) -> ExecResult {
         ),
     ]);
     sh.out(line.as_bytes());
-    let status = super::sync(sh, cmd, None, false)?;
+    let status = super::sync(sh, cmd, None, super::Trust::Never, false)?;
     match a.collection_note() {
         _ if status != 0 => Ok(status),
         None => package::load_added(sh, cmd, &a.name),
