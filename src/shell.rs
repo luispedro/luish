@@ -999,6 +999,9 @@ impl Shell {
                         {
                             self.exit(n);
                         }
+                        if self.interactive {
+                            crate::plugins::auto_update_prompt(self);
+                        }
                     }
                     match input.read_line(self, continuation, &buf) {
                         Line::Text(line) => {

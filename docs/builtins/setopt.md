@@ -224,8 +224,18 @@ The history options (see the user documentation on history):
 
 Settings with a value, which are the shell variables in parentheses:
 `setopt name=value` sets the variable (a number must be a non-negative
-decimal number), and `unsetopt name` unsets it, which gives the default
-back. They aren't listed by `setopt` or `unsetopt` without arguments.
+decimal number, and some take only certain values), and `unsetopt name`
+unsets it, which gives the default back. They aren't listed by `setopt`
+or `unsetopt` without arguments.
+
+`auto_update.plugins` (`LUISH_AUTO_UPDATE_PLUGINS`)
+: Whether interactive shells check for updates of the plugins fetched
+  with git: `off` (the default), `notify` (tell when there are) or `ask`
+  (ask whether to apply them). See the plugins page of the documentation.
+
+`auto_update.frequency` (`LUISH_AUTO_UPDATE_FREQUENCY`)
+: How long after a check another is made, as an age (`30s`, `15m`, `2h`,
+  `7d`, `1w`): a week by default.
 
 `history.file` (`HISTFILE`)
 : The history file, by default `$XDG_STATE_HOME/luish/history`. An empty

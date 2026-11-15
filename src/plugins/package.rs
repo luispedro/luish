@@ -2525,18 +2525,31 @@ pub fn check(sh: &mut Shell, cmd: &[u8], quiet: bool) -> ExecResult {
 /// The record of the last full `plugin fetch`: the git sources whose newest
 /// commit `plugins.lock` doesn't have, fetched and installed. Its time is
 /// when it ran.
-fn updates_path(sh: &Shell) -> Option<Vec<u8>> {
+pub(super) fn updates_path(sh: &Shell) -> Option<Vec<u8>> {
+    state_path(sh, "updates.toml")
+}
+
+/// The file `name` in the cache's plugin directory, where what `plugin
+/// fetch` and the automatic checks (`autoupdate.rs`) found is kept.
+pub(super) fn state_path(sh: &Shell, name: &str) -> Option<Vec<u8>> {
     let mut p = crate::startcache::cache_dir(sh)?;
-    p.extend_from_slice(b"/plugins/updates.toml");
+    p.extend_from_slice(b"/plugins/");
+    p.extend_from_slice(name.as_bytes());
     Some(p)
+}
+
+/// The answers to the automatic checks' questions: the commits that NO
+/// skipped. Its time is that of the last answer (or notice).
+fn answer_path(sh: &Shell) -> Option<Vec<u8>> {
+    state_path(sh, "updates-answer.toml")
 }
 
 /// The text of [`updates_path`]: each source with a newer commit, as in
 /// `plugins.lock`, with the commit it is locked at (`locked`, none for a
 /// source that isn't locked), so that a commit recorded is newer only while
-/// the lock is still where it was.
-fn updates_text(updates: &[(&Pin, Option<&str>)]) -> String {
-    let mut out = String::from("# Written by luish (plugin fetch). Don't edit.\n");
+/// the lock is still where it was. (Also of [`answer_path`], by `by`.)
+fn updates_text(by: &str, updates: &[(&Pin, Option<&str>)]) -> String {
+    let mut out = format!("# Written by luish ({by}). Don't edit.\n");
     out.push_str(&format!("version = {LOCK_VERSION}\n"));
     for (p, locked) in updates {
         out.push_str(&format!("\n[[source]]\nurl = {}\n", toml_str(&p.url)));
@@ -2549,6 +2562,14 @@ fn updates_text(updates: &[(&Pin, Option<&str>)]) -> String {
         out.push_str(&format!("commit = {}\n", toml_str(&p.commit)));
     }
     out
+}
+
+/// [`write_file`], with the file's time now even if its text was the same.
+fn write_now(file: &[u8], text: &str) -> Result<(), String> {
+    write_file(file, text)?;
+    let f = std::fs::File::options().write(true).open(to_path(file));
+    f.and_then(|f| f.set_modified(std::time::SystemTime::now()))
+        .map_err(|e| format!("cannot write {}: {e}", String::from_utf8_lossy(file)))
 }
 
 /// The commits that the last full `plugin fetch` fetched and that the pins
@@ -2570,8 +2591,82 @@ fn fetched_updates(sh: &Shell, old: &[Pin]) -> Option<(Vec<Pin>, u64)> {
     Some((pins, age))
 }
 
+/// The commits that NO skipped.
+fn skipped(sh: &Shell) -> Vec<Pin> {
+    let file = answer_path(sh).unwrap_or_default();
+    read_lock(&file).map(|l| l.pins).unwrap_or_default()
+}
+
+/// The updates that the last full `plugin fetch` found for the sources
+/// locked at `locked`, except those skipped, with how many seconds ago it
+/// ran. Sources that aren't locked don't count: `plugin sync` is for them.
+fn pending(sh: &Shell, locked: &[Pin]) -> Option<(Vec<Pin>, u64)> {
+    let (fetched, age) = fetched_updates(sh, locked)?;
+    let skipped = skipped(sh);
+    let pins = (fetched.into_iter())
+        .filter(|p| locked.iter().any(|l| l.url == p.url && l.at == p.at) && !skipped.contains(p))
+        .collect();
+    Some((pins, age))
+}
+
+/// For the automatic checks: a line for each update pending (as `plugin
+/// fetch` says it, indented), in the colours of `ui`, and how many seconds
+/// ago they were fetched; `None` if there are none.
+pub(super) fn pending_updates(sh: &mut Shell, ui: &Ui) -> Option<(String, u64)> {
+    let (config, locked) = config_and_pins(sh);
+    let (updates, age) = pending(sh, &locked)?;
+    if updates.is_empty() {
+        return None;
+    }
+    // For the sources' names and the plugins from them.
+    let offline = (Fetching::Offline(Vec::new()), updates.clone());
+    let o = resolve_git(sh, &config, &locked, offline, false, Ui::plain());
+    let mut out = String::new();
+    for p in &updates {
+        let old = (locked.iter())
+            .find(|l| l.url == p.url && l.at == p.at)
+            .map_or("", |l| l.commit.as_str());
+        let label = (o.used.iter())
+            .find(|(u, _)| u == p)
+            .map_or(p.url.as_str(), |(_, l)| l.as_str());
+        let range = format!("{}..{}", short(old), short(&p.commit));
+        let what = provides(&o.enabled, label);
+        out.push_str("  ");
+        out.push_str(&ui.line(&[(Paint::Name, label), (Paint::Dim, &range), (Paint::Dim, &what)]));
+        if let Some(link) = compare_url(&p.url, old, &p.commit) {
+            out.push_str(&format!("     {}\n", ui.paint(Paint::Dim, &link)));
+        }
+    }
+    Some((out, age))
+}
+
+/// For the automatic checks: records an answer (or a notice), and with
+/// `skip` (NO) the updates pending as skipped, so that they aren't
+/// mentioned again, but newer commits are. Skipped commits of sources whose
+/// lock has moved are dropped.
+pub(super) fn answered(sh: &Shell, skip: bool) -> Result<(), String> {
+    let Some(file) = answer_path(sh) else {
+        return Ok(());
+    };
+    let (_, locked) = config_and_pins(sh);
+    let mut pins = skipped(sh);
+    if skip && let Some((updates, _)) = pending(sh, &locked) {
+        pins.extend(updates);
+    }
+    let mut kept: Vec<Pin> = Vec::new();
+    for p in pins {
+        let moved = (locked.iter()).any(|l| l.url == p.url && l.at == p.at && l.commit != p.commit);
+        if moved && !kept.contains(&p) {
+            kept.push(p);
+        }
+    }
+    let pins = kept;
+    let list: Vec<_> = pins.iter().map(|p| (p, None)).collect();
+    write_now(&file, &updates_text("the automatic checks for plugin updates", &list))
+}
+
 /// `N seconds ago`, `N minutes ago`, and so on.
-fn ago(secs: u64) -> String {
+pub(super) fn ago(secs: u64) -> String {
     let (n, unit) = match secs {
         0..60 => (secs, "second"),
         60..3600 => (secs / 60, "minute"),
@@ -2677,18 +2772,12 @@ pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], trust: Trust
             out.push_str(&line);
         }
     }
-    // Only a fetch of everything is a record (rewritten even if the same,
-    // for its time).
-    if let (true, None, Some(file)) = (names.is_empty(), age, updates_path(sh)) {
-        let r = write_file(&file, &updates_text(&record)).and_then(|_| {
-            let f = std::fs::File::options().write(true).open(to_path(&file));
-            f.and_then(|f| f.set_modified(std::time::SystemTime::now()))
-                .map_err(|e| format!("cannot write {}: {e}", String::from_utf8_lossy(&file)))
-        });
-        if let Err(e) = r {
-            sh.berr(cmd, e);
-            return Ok(1);
-        }
+    // Only a fetch of everything is a record.
+    if let (true, None, Some(file)) = (names.is_empty(), age, updates_path(sh))
+        && let Err(e) = write_now(&file, &updates_text("plugin fetch", &record))
+    {
+        sh.berr(cmd, e);
+        return Ok(1);
     }
     if !quiet {
         let sources = count(used.len(), "git source");

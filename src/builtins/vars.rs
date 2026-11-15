@@ -591,8 +591,10 @@ fn set_setting(sh: &mut Shell, on: bool, arg: &[u8]) -> Result<(), String> {
             None if on => Err(format!("{}: needs a value", text(name))),
             None => sh.unset_var(var).map_err(|_| format!("{}: is read only", text(var))),
             Some(v) => {
-                if kind == Kind::Number && (v.is_empty() || !v.iter().all(u8::is_ascii_digit)) {
-                    return Err(bad_value(v));
+                match kind.check(v) {
+                    Ok(()) => {}
+                    Err(_) if kind == Kind::Number => return Err(bad_value(v)),
+                    Err(want) => return Err(format!("{} (expected {want})", bad_value(v))),
                 }
                 sh.try_set_var(var, v.to_vec())
             }

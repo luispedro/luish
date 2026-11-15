@@ -2954,3 +2954,182 @@ fn remote_ssh_copy() {
     sh.send("exit 5\n");
     assert_eq!(sh.exit_status(), 5);
 }
+
+/// Runs git in `dir` for the automatic checks' test, with a fixed author
+/// and dates (so commits have the hashes of tests/plugins/git_packages.sh).
+#[cfg(feature = "plugins")]
+fn git_in(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "a")
+        .env("GIT_AUTHOR_EMAIL", "a@b")
+        .env("GIT_COMMITTER_NAME", "a")
+        .env("GIT_COMMITTER_EMAIL", "a@b")
+        .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A commit of the plugin `single` in `home` whose `init.lsh` echoes
+/// `text`.
+#[cfg(feature = "plugins")]
+fn commit_single(home: &Path, text: &str, msg: &str) {
+    let repo = home.join("single");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("init.lsh"), format!("echo \"{text}\"\n")).unwrap();
+    if !repo.join(".git").exists() {
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+    }
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", msg]);
+}
+
+/// `luish -c SCRIPT` with `home` as `$HOME`.
+#[cfg(feature = "plugins")]
+fn luish_in(home: &Path, script: &str) {
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_luish"))
+        .args(["-c", script])
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("LC_ALL", "C")
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{script}");
+}
+
+/// The automatic checks for plugin updates (`auto_update.plugins`): a new
+/// shell tells of the updates that the last `plugin fetch` found, or asks:
+/// NO skips them (also for other shells), LATER asks again in a new shell,
+/// YES applies them. A fetch while a shell runs is seen at its next prompt.
+/// `notify` tells once. (The background fetch: tests/plugins/auto_update.sh.)
+#[cfg(feature = "plugins")]
+#[test]
+fn auto_update_plugins() {
+    let dir = Pty::new_dir("autoupdate");
+    let config = dir.join(".config/luish/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let plugins = format!(
+        "[plugins.enabled]\nsingle = {{ git = \"file://{}/single\", branch = \"main\" }}\n",
+        dir.display()
+    );
+    std::fs::write(
+        &config,
+        format!("{plugins}\n[options.auto_update]\nplugins = \"ask\"\n"),
+    )
+    .unwrap();
+    commit_single(&dir, "single v1", "one");
+    luish_in(&dir, "__luish_internal plugin sync -q");
+    commit_single(&dir, "single v2", "two");
+    luish_in(&dir, "__luish_internal plugin fetch -q");
+    let env = ["LUISH_BACKGROUND=dark", "NO_COLOR=1"];
+    let spawn = |owns| Pty::spawn_env(dir.clone(), "dumb", owns, None, &env);
+    let url = format!("file://{}/single", dir.display());
+    let again = "    plugin update --offline\n";
+
+    // NO: skipped, here and in other shells.
+    let mut sh = spawn(true);
+    sh.expect("Plugin updates, fetched ");
+    sh.expect(&format!("\n  {url} b2201bb..d602781 (single)\n"));
+    sh.expect("Update now? [y]es, [n]o (not until there are newer ones), [L]ater: ");
+    sh.send("n");
+    sh.expect(&format!("no\nSkipped. To update anyway, run:\n{again}"));
+    sh.expect("$ ");
+    let got = sh.run("echo hi");
+    assert!(!got.contains("Plugin updates"), "{got:?}");
+    let mut other = spawn(false);
+    let got = other.expect("$ ");
+    assert!(!got.contains("Plugin updates"), "{got:?}");
+    other.send("exit\n");
+    assert_eq!(other.exit_status(), 0);
+
+    // A newer commit, fetched while the shell runs: asked at its next
+    // prompt. LATER (Enter).
+    commit_single(&dir, "single v3", "three");
+    sh.send("__luish_internal plugin fetch -q\n");
+    sh.expect("Update fetched: ");
+    sh.expect(&format!("\n  {url} b2201bb..036d918 (single)\n"));
+    sh.expect("[L]ater: ");
+    sh.send("\r");
+    sh.expect(&format!(
+        "later\nAsking again in a new shell. To update now, run:\n{again}"
+    ));
+    sh.expect("$ ");
+    sh.send("exit\n");
+    assert_eq!(sh.exit_status(), 0);
+
+    // A new shell asks again. YES: updated.
+    let mut sh = spawn(false);
+    sh.expect("b2201bb..036d918 (single)\n");
+    sh.expect("[L]ater: ");
+    sh.send("y");
+    sh.expect("yes\n");
+    sh.expect("Updating ");
+    sh.expect(" b2201bb..036d918 (single)\n");
+    sh.expect("New shells load the new versions.\n");
+    sh.expect("$ ");
+    sh.send("exit\n");
+    assert_eq!(sh.exit_status(), 0);
+    let mut sh = spawn(false);
+    let got = sh.expect("$ ");
+    assert!(got.contains("single v3") && !got.contains("Plugin updates"), "{got:?}");
+    sh.send("exit\n");
+    assert_eq!(sh.exit_status(), 0);
+
+    // `notify`: told once, with the command to copy.
+    std::fs::write(
+        &config,
+        format!("{plugins}\n[options.auto_update]\nplugins = \"notify\"\n"),
+    )
+    .unwrap();
+    commit_single(&dir, "single v4", "four");
+    luish_in(&dir, "__luish_internal plugin fetch -q");
+    let mut sh = spawn(false);
+    sh.expect("Plugin updates, fetched ");
+    sh.expect(&format!(" (single)\nTo update, run:\n{again}"));
+    sh.expect("$ ");
+    sh.send("exit\n");
+    assert_eq!(sh.exit_status(), 0);
+    let mut sh = spawn(false);
+    let got = sh.expect("$ ");
+    assert!(!got.contains("Plugin updates"), "{got:?}");
+    sh.send("exit\n");
+    assert_eq!(sh.exit_status(), 0);
+
+    // A week after the last fetch, a new shell fetches in the background
+    // (not as a job), and tells at a prompt once it has.
+    commit_single(&dir, "single v5", "five");
+    let record = dir.join(".cache/luish/plugins/updates.toml");
+    let week = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
+    let set_time = |t| {
+        std::fs::File::options()
+            .write(true)
+            .open(&record)
+            .unwrap()
+            .set_modified(t)
+            .unwrap()
+    };
+    set_time(week);
+    let mut sh = spawn(false);
+    let got = sh.expect("$ ");
+    assert!(!got.contains("Plugin updates"), "{got:?}");
+    let got = sh.run("jobs");
+    assert!(!got.contains("luish"), "{got:?}");
+    let start = Instant::now();
+    while std::fs::metadata(&record).unwrap().modified().unwrap() < week + Duration::from_secs(86400) {
+        assert!(start.elapsed() < TIMEOUT, "no background fetch");
+        sh.read_some(Duration::from_millis(20));
+    }
+    sh.send("\n");
+    sh.expect("Plugin updates, fetched ");
+    sh.expect(" (single)\nTo update, run:\n");
+    sh.expect("$ ");
+    sh.send("exit\n");
+    assert_eq!(sh.exit_status(), 0);
+}

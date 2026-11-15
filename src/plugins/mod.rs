@@ -7,6 +7,8 @@
 #[cfg(feature = "plugins")]
 mod add;
 #[cfg(feature = "plugins")]
+mod autoupdate;
+#[cfg(feature = "plugins")]
 mod bytes;
 #[cfg(feature = "plugins")]
 mod capture_cache;
@@ -147,6 +149,27 @@ pub fn chpwd(sh: &mut Shell, old: &[u8], new: &[u8]) -> Result<(), Flow> {
         None => Ok(()),
         Some(host) => host.run_hooks(sh, HookKind::Chpwd, &[HookArg::Text(old), HookArg::Text(new)]),
     }
+}
+
+/// After the startup files of an interactive shell with the line editor
+/// on a terminal: the automatic checks for plugin updates
+/// (`auto_update.plugins`) may start a fetch in the background.
+pub fn auto_update_start(sh: &mut Shell) {
+    #[cfg(feature = "plugins")]
+    if !sh.no_plugins {
+        autoupdate::start(sh);
+    }
+    #[cfg(not(feature = "plugins"))]
+    let _ = sh;
+}
+
+/// Before a prompt: tells of the plugin updates that the automatic checks
+/// found, or asks whether to apply them.
+pub fn auto_update_prompt(sh: &mut Shell) {
+    #[cfg(feature = "plugins")]
+    autoupdate::prompt(sh);
+    #[cfg(not(feature = "plugins"))]
+    let _ = sh;
 }
 
 /// Runs the `precmd` hooks before a prompt.
@@ -328,7 +351,7 @@ pub fn run(sh: &mut Shell, name: &[u8], argv: &[Vec<u8>]) -> ExecResult {
                     b"-q" | b"--quiet" => quiet = true,
                     b"--offline" if sub == b"update" => trust = Trust::Always,
                     b"--reuse" if sub != b"sync" => trust = Trust::Within(DEFAULT_REUSE),
-                    a if sub != b"sync" && a.starts_with(b"--reuse=") => match parse_age(&a[8..]) {
+                    a if sub != b"sync" && a.starts_with(b"--reuse=") => match crate::options::parse_age(&a[8..]) {
                         Some(secs) => trust = Trust::Within(secs),
                         None => {
                             let age = String::from_utf8_lossy(&a[8..]);
@@ -351,6 +374,14 @@ pub fn run(sh: &mut Shell, name: &[u8], argv: &[Vec<u8>]) -> ExecResult {
             }
         }
         Some(b"run") if !args.is_empty() => run_rhai(sh, name, args),
+        // (What the automatic checks run in the background: not for users.)
+        Some(b"auto-fetch") if args.len() == 1 => match crate::options::parse_age(&args[0]) {
+            Some(freq) => auto_fetch(sh, name, freq),
+            None => {
+                sh.berr(name, USAGE);
+                Ok(2)
+            }
+        },
         Some(b"check") if args.iter().all(|a| matches!(a.as_slice(), b"-q" | b"--quiet")) => {
             check(sh, name, !args.is_empty())
         }
@@ -390,22 +421,6 @@ pub enum Trust {
 
 /// `--reuse` without an age: 15 minutes.
 const DEFAULT_REUSE: u64 = 15 * 60;
-
-/// The seconds in the age `AGE` of `--reuse=AGE`: a number, then `s` (the
-/// default), `m`, `h`, `d` or `w`.
-fn parse_age(age: &[u8]) -> Option<u64> {
-    let digits = age.iter().take_while(|c| c.is_ascii_digit()).count();
-    let n: u64 = std::str::from_utf8(&age[..digits]).ok()?.parse().ok()?;
-    let unit = match &age[digits..] {
-        b"" | b"s" => 1,
-        b"m" => 60,
-        b"h" => 3600,
-        b"d" => 86400,
-        b"w" => 7 * 86400,
-        _ => return None,
-    };
-    n.checked_mul(unit)
-}
 
 /// The arguments `OPTION=VALUE` of `plugin load` (and `plugin restore`).
 type OptionArgs = Vec<(String, String)>;
@@ -1277,6 +1292,21 @@ fn prefetch(sh: &mut Shell, cmd: &[u8], _: &[Vec<u8>], _: Trust, _: bool) -> Exe
     Ok(1)
 }
 
+/// `plugin auto-fetch FREQ`.
+#[cfg(feature = "plugins")]
+fn auto_fetch(sh: &mut Shell, cmd: &[u8], freq: u64) -> ExecResult {
+    if sh.no_plugins {
+        return Ok(0);
+    }
+    autoupdate::auto_fetch(sh, cmd, freq)
+}
+
+#[cfg(not(feature = "plugins"))]
+fn auto_fetch(sh: &mut Shell, cmd: &[u8], _: u64) -> ExecResult {
+    sh.berr(cmd, "luish was built without plugin support");
+    Ok(1)
+}
+
 /// `plugin add`.
 #[cfg(feature = "plugins")]
 fn add(sh: &mut Shell, cmd: &[u8], args: &[Vec<u8>]) -> ExecResult {
@@ -1415,7 +1445,7 @@ mod tests {
 
     #[test]
     fn ages() {
-        let age = |s: &str| super::parse_age(s.as_bytes());
+        let age = |s: &str| crate::options::parse_age(s.as_bytes());
         assert_eq!(age("90"), Some(90));
         assert_eq!(age("30s"), Some(30));
         assert_eq!(age("15m"), Some(900));

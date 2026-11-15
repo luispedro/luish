@@ -338,6 +338,9 @@ fn run(mut args: Vec<Vec<u8>>) -> ! {
     }
     // `vars.trace_after_startup`: tracing starts now.
     sh.end_startup();
+    if interactive && matches!(input, Input::Editor) && serve.is_none() && sys::isatty(2) {
+        plugins::auto_update_start(&mut sh);
+    }
     if interactive {
         interactive::load_history(&sh);
     }

@@ -2098,6 +2098,7 @@ mod tests {
         assert_eq!(
             complete(&h, "setopt -p "),
             [
+                "auto_update ",
                 "cd ",
                 "editor ",
                 "expand ",
@@ -2155,6 +2156,8 @@ mod tests {
         assert_eq!(
             complete(&h, "setopt "),
             [
+                "auto_update.frequency ",
+                "auto_update.plugins ",
                 "cd.auto ",
                 "errexit ",
                 "history.file ",

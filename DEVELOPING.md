@@ -1633,9 +1633,31 @@ no plugin completer, as luish's own completer skips it as a
   fresh source's commit from `Resolver::fetched` (those commits), else from the lock, and never runs git: a source
   with neither, or whose checkout is gone, is `missing`. `resolve_newest` decides: `--offline` without a record, or
   with something missing, is an error; `--reuse` falls back to fetching (`Fetching::Update`) if the record is too old
-  or something is missing. `sync` and `fetch_updates` share `resolve_git` (an `Outcome`). A periodic background
-  `plugin fetch -q --reuse=AGE` that warns of updates is to come (Phase 11). A GitHub source that moved also gets a
-  `compare` link (`compare_url`).
+  or something is missing. `sync` and `fetch_updates` share `resolve_git` (an `Outcome`). A GitHub source that moved
+  also gets a `compare` link (`compare_url`).
+- **Automatic checks for updates** (`plugins/autoupdate.rs`; the settings `auto_update.plugins`, `off`/`notify`/`ask`,
+  and `auto_update.frequency`, which are `options::VALUES` of the new kinds `Kind::Choice` and `Kind::Age`, checked
+  by `Kind::check` in `setopt` and `config.toml`). `start` runs after the startup files of an interactive shell with
+  the editor on a terminal (not when serving the SSH mode): if no fetch succeeded within `frequency` (the time of
+  `updates.toml`) and none was tried within `frequency` or `RETRY` (3 h), whichever is shorter (the time of
+  `auto-fetch.attempt`), it starts `luish -c '__luish_internal plugin auto-fetch SECS'` as a grandchild in a session
+  of its own with `/dev/null` for its standard files and default signal dispositions (so it is no job, has no
+  terminal, and isn't the shell's to reap). `auto_fetch` takes `flock(LOCK_NB)` on `auto-fetch.lock`, else gives up
+  (another shell's fetch is running), checks again whether a fetch is due under the lock (one may have just
+  finished), writes `auto-fetch.attempt`, and runs `plugin fetch -q`. So twenty shells starting together spawn
+  twenty processes that fetch once. `prompt` runs before each prompt (after `precmd` hooks): only when the time of
+  `updates.toml` differs from what this shell last saw (`SEEN`; a shell that started a fetch sets it to the old
+  record's time, so it waits for the new one), and no keys are typed ahead (they would answer), it lists the pending
+  updates (`package::pending_updates`: the record's commits for locked sources still at `locked`, minus the skipped
+  ones in `updates-answer.toml`, named by resolving offline). `updates-answer.toml`'s time is that of the last
+  answer: a record no newer than it is left alone, except by a new shell (`NEW_SHELL`) with `ask`, so that LATER asks
+  again in a new shell and an answer in one shell silences the running others. YES runs `sync` with `Trust::Always`;
+  NO adds the pending commits to the skipped ones (`package::answered`, which drops those of sources whose lock has
+  moved); LATER and a `notify` notice only write the file, for its time. The key is read in raw mode
+  (`interactive::read_key`), so Ctrl-C is a key, and any key but `y` and `n` is LATER. Tests:
+  `tests/plugins/auto_update.sh` (the background fetch: frequency, retry, lock; the settings),
+  `tests/interactive.rs` `auto_update_plugins` (NO, LATER, YES, a fetch seen at a running shell's next prompt,
+  `notify` once, and the background fetch started by a new shell).
 - **Releases of a source** (`release = "luish"`, `GitRef::Release`): the ref holds the running luish's `X.Y`
   (`luish_minor`), so it is in pins and the lock as `release = "X.Y"`, and after an upgrade the pin no longer matches
   and the source must be synced again, as `std` must. `fetch::release_tag` lists `refs/tags/v*` with

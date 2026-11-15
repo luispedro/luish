@@ -1,0 +1,58 @@
+status 0
+--- never fetched: fetches
+status 0
+  updates.toml: now
+  auto-fetch.attempt: now
+--- fetched within the frequency: nothing
+status 0
+  updates.toml: before
+  auto-fetch.attempt: before
+--- fetched before that: fetches
+status 0
+  updates.toml: now
+  auto-fetch.attempt: now
+--- a failed attempt holds the next back for three hours
+status 1
+  updates.toml: before
+  auto-fetch.attempt: now
+status 0
+  updates.toml: before
+  auto-fetch.attempt: before
+status 1
+  updates.toml: before
+  auto-fetch.attempt: now
+--- or for the frequency, if shorter
+status 1
+  updates.toml: before
+  auto-fetch.attempt: now
+--- not while another fetch holds the lock
+status 0
+  updates.toml: before
+  auto-fetch.attempt: before
+status 0
+  updates.toml: now
+  auto-fetch.attempt: now
+--- what it found
+status 0
+  updates.toml: now
+  auto-fetch.attempt: now
+# Written by luish (plugin fetch). Don't edit.
+version = 1
+
+[[source]]
+url = "file://~/single"
+branch = "main"
+locked = "b2201bb3130aa17c95e5fde956bcc5cd8502334e"
+commit = "d6027815880e8ae7de95a6a477a54f9226765cdc"
+--- the settings
+luish: 1: setopt: auto_update.plugins: bad value: sometimes (expected one of off, notify, ask)
+    setopt auto_update.plugins=sometimes; echo "status $?"
+status 1
+luish: 1: setopt: auto_update.frequency: bad value: 7x (expected an age, such as 30s, 15m, 2h, 7d or 1w)
+    setopt auto_update.frequency=7x; echo "status $?"
+status 1
+setopt auto_update.frequency='2w'
+setopt auto_update.plugins='notify'
+luish: ~/.config/luish/config.toml: line 5: auto_update.plugins: bad value: always (expected one of off, notify, ask)
+luish: ~/.config/luish/config.toml: line 6: auto_update.frequency: expected a string, found integer
+single v1

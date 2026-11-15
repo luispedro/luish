@@ -251,6 +251,10 @@ pub enum Kind {
     Number,
     /// Any string; a file name, for instance.
     Text,
+    /// One of these words.
+    Choice(&'static [&'static str]),
+    /// An age, as [`parse_age`] reads it: `7d`.
+    Age,
 }
 
 /// Settings with a value, set with `setopt NAME=VALUE`: (name, the variable
@@ -260,7 +264,44 @@ pub const VALUES: &[(&str, &[u8], Kind)] = &[
     ("history.file", b"HISTFILE", Kind::Text),
     ("history.size", b"HISTSIZE", Kind::Number),
     ("history.save_size", b"SAVEHIST", Kind::Number),
+    (
+        "auto_update.plugins",
+        b"LUISH_AUTO_UPDATE_PLUGINS",
+        Kind::Choice(&["off", "notify", "ask"]),
+    ),
+    ("auto_update.frequency", b"LUISH_AUTO_UPDATE_FREQUENCY", Kind::Age),
 ];
+
+impl Kind {
+    /// Whether `v` is a valid value, or else what one is.
+    pub fn check(self, v: &[u8]) -> Result<(), String> {
+        match self {
+            Kind::Number if !v.is_empty() && v.iter().all(u8::is_ascii_digit) => Ok(()),
+            Kind::Number => Err("a non-negative integer".into()),
+            Kind::Text => Ok(()),
+            Kind::Choice(words) if words.iter().any(|w| w.as_bytes() == v) => Ok(()),
+            Kind::Choice(words) => Err(format!("one of {}", words.join(", "))),
+            Kind::Age if parse_age(v).is_some() => Ok(()),
+            Kind::Age => Err("an age, such as 30s, 15m, 2h, 7d or 1w".into()),
+        }
+    }
+}
+
+/// The seconds in an age: a number, then `s` (the default), `m`, `h`, `d`
+/// or `w` (`plugin update --reuse=AGE`, `auto_update.frequency`).
+pub fn parse_age(age: &[u8]) -> Option<u64> {
+    let digits = age.iter().take_while(|c| c.is_ascii_digit()).count();
+    let n: u64 = std::str::from_utf8(&age[..digits]).ok()?.parse().ok()?;
+    let unit = match &age[digits..] {
+        b"" | b"s" => 1,
+        b"m" => 60,
+        b"h" => 3600,
+        b"d" => 86400,
+        b"w" => 7 * 86400,
+        _ => return None,
+    };
+    n.checked_mul(unit)
+}
 
 /// A setting found by name for `setopt` and `unsetopt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -482,6 +523,7 @@ mod tests {
         assert_eq!(
             groups(),
             [
+                "auto_update",
                 "cd",
                 "editor",
                 "expand",

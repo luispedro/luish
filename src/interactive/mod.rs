@@ -878,6 +878,21 @@ pub fn read_answer() -> Option<Vec<u8>> {
     }
 }
 
+/// Whether keys typed ahead are waiting on the terminal (which a question
+/// would take as its answer).
+#[cfg(feature = "plugins")]
+pub fn typed_ahead() -> bool {
+    tty::readable(0)
+}
+
+/// Reads one key from the terminal, in raw mode, for a question asked on
+/// stderr. `None` at end of file.
+#[cfg(feature = "plugins")]
+pub fn read_key() -> Option<u8> {
+    let _raw = tty::Raw::new();
+    tty::read_byte()
+}
+
 /// Sources a file in the current shell if it exists.
 pub fn source_file(sh: &mut Shell, path: &[u8]) {
     if let Ok(text) = std::fs::read(to_path(path)) {

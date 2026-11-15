@@ -117,7 +117,10 @@ newer commit than the locked one (`Update fetched`) and which aren't locked
 yet, and, with `-q`, only those that can be updated. A fetch of all the
 sources records the newer commits in
 `$XDG_CACHE_HOME/luish/plugins/updates.toml`. Its exit status is 0 unless a
-source couldn't be fetched.
+source couldn't be fetched. With the setting `auto_update.plugins`,
+interactive shells run `plugin fetch` in the background now and then, and
+tell of the updates it finds, or ask whether to apply them (see the
+plugins page of the documentation).
 
 `plugin update --offline` takes, instead of the newest commits, those that
 the last `plugin fetch` of all the sources fetched, without running git:

@@ -171,6 +171,46 @@ styles `plugin.name` (plugin and source names), `plugin.ok`, `plugin.update`,
 
 luish runs `git` to fetch, so git's own settings apply (credentials, SSH keys, proxies).
 
+### Checking for updates automatically
+
+luish can check for plugin updates itself, every week or as often as you choose:
+
+```toml
+[options.auto_update]
+plugins = "ask"         # "off" (the default), "notify" or "ask"
+frequency = "7d"        # the time between checks (30s, 15m, 2h, 7d, 1w), a week by default
+```
+
+A new interactive shell (on a terminal) runs `plugin fetch` in the background if none has run for that long. Many
+shells starting together (opening a tmux session, say) fetch once. A fetch that fails, for example without a network,
+isn't tried again for three hours (or `frequency`, if that is shorter). Once a fetch has found updates, the next prompt
+of the shell that sees them lists them, and, with `notify`, says how to apply them:
+
+```console
+Plugin updates, fetched 2 seconds ago:
+  smarty-prompt 8a1c0de..3f00c2d (smarty-prompt)
+     https://github.com/luispedro/smarty-prompt/compare/8a1c0de...3f00c2d
+To update, run:
+    plugin update --offline
+```
+
+`notify` tells once for each fetch. With `ask`, it asks instead:
+
+```console
+Update now? [y]es, [n]o (not until there are newer ones), [L]ater:
+```
+
+- `y` applies the updates (`plugin update --offline`, which applies exactly what was listed). Shells already running
+  keep the plugins they loaded; new shells load the new versions.
+- `n` skips them: luish won't mention them again, until a later check finds newer commits.
+- `l` or Enter (or any other key) leaves them for later: the next new shell asks again.
+
+After `n` and later, luish shows the command that applies the updates, ready to copy. An answer in one shell counts in
+the others that are running, so only one asks. Nothing is asked while you have typed ahead: the question waits for the
+next prompt.
+
+`setopt auto_update.plugins=notify` (and `auto_update.frequency=...`) changes the settings in a running shell.
+
 ## Standard plugins
 
 Luish includes a standard collection of plugins, called `std`. It is not

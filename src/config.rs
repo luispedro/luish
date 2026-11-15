@@ -706,7 +706,11 @@ fn set(sh: &mut Shell, name: &str, value: &Value<'_>) -> Result<(), String> {
         (Some(Setting::Value(_, Kind::Number)), ValueInner::Integer(n)) => Err(format!("{name}: bad value: {n}")),
         (Some(Setting::Value(_, Kind::Number)), _) => want("an integer"),
         (Some(Setting::Value(var, Kind::Text)), ValueInner::String(s)) => sh.try_set_var(var, tilde(sh, s.as_bytes())),
-        (Some(Setting::Value(_, Kind::Text)), _) => want("a string"),
+        (Some(Setting::Value(var, kind)), ValueInner::String(s)) => match kind.check(s.as_bytes()) {
+            Ok(()) => sh.try_set_var(var, s.as_bytes().to_vec()),
+            Err(what) => Err(format!("{name}: bad value: {s} (expected {what})")),
+        },
+        (Some(Setting::Value(..)), _) => want("a string"),
     }
 }
 
