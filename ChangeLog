@@ -26,7 +26,8 @@ Unreleased
       fetch if it ran at most AGE (by default 15 minutes) ago
     * Automatic checks for plugin updates, every week by default:
       auto_update.plugins = "notify" or "ask" (y/n/later), and
-      auto_update.frequency
+      auto_update.frequency; in the recommended configuration,
+      commented out
 
 Version 0.8.0 2026-11-03 by luispedro
     * Lines typed ahead together at the prompt all run (only the first did)

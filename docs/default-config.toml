@@ -53,6 +53,11 @@ extra.themes = "*"           # colour schemes: style -c lists them, style -c NAM
 [plugins.available]
 extra = { gh = "luispedro/luish-extra", release = "luish" }
 
+# Check for plugin updates every week, and ask whether to apply them ("notify" only says there are).
+# [options.auto_update]
+# plugins = "ask"
+# frequency = "7d"
+
 # A colour scheme from extra.themes, as a pair: luish takes the one that fits the terminal's background.
 # [style]
 # colorscheme = { dark = "gruvbox-dark", light = "gruvbox-light" }
