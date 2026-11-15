@@ -71,6 +71,9 @@ value cache (`sh::cache_get`, `sh::cache_put`); and new extensions: `${ list; }`
 4. `flock` on the data directory, for two `plugin sync` at once (extraction is already safe: rename into place).
 5. Version requirements other than `"*"`, once plugins have versions (a `version` in `plugin.toml`, or tags).
 6. More in `plugin.toml`: `description` (shown by `list-available -l`).
+7. A weekly `plugin fetch -q` in the background of interactive shells, and a warning at the prompt when
+   `updates.toml` (which `plugin fetch` writes) lists a source whose lock is still at its `locked` commit, both off
+   with an option.
 
 **Later**: a plugin's `bin/` on `PATH` and `completions/`; Tab after `plugin load NAME` offering its options (and
 `plugin list-loaded -l` showing them); archives for systems without git.

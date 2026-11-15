@@ -138,10 +138,25 @@ Update available: smarty-prompt 8a1c0de..3f00c2d (smarty-prompt)
 1 of 2 git sources can be updated (run plugin update)
 ```
 
+`plugin fetch` goes one step further: it downloads and installs the newest commits, as `plugin update` does, but
+leaves `plugins.lock` (and so the plugins your shells load) as it is. A later `plugin update` then moves the lock
+without having to download them.
+
+```console
+$ plugin fetch
+Fetching std
+Fetching smarty-prompt
+Up to date: std at 15e39bb (std/completion)
+Update fetched: smarty-prompt 8a1c0de..3f00c2d (smarty-prompt)
+   https://github.com/luispedro/smarty-prompt/compare/8a1c0de...3f00c2d
+1 of 2 git sources can be updated (run plugin update)
+```
+
 A source pinned with `rev` never has anything newer, and one with `tag` only if the tag moves. The exit status is 0
-unless a source couldn't be checked. All three commands take `-q` (or
-`--quiet`): `plugin sync` and `plugin update` then print only errors, and
-`plugin check` only the sources that can be updated or aren't installed.
+unless a source couldn't be checked (or fetched). All four commands take `-q` (or
+`--quiet`): `plugin sync` and `plugin update` then print only errors,
+`plugin check` only the sources that can be updated or aren't installed, and `plugin fetch` only those that can be
+updated.
 
 On a terminal, the output is coloured with the colour scheme in use: the
 styles `plugin.name` (plugin and source names), `plugin.ok`, `plugin.update`,

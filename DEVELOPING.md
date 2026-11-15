@@ -39,7 +39,7 @@ quoted `"SOURCE/NAME" = "*"`. `/` is the canonical form (plugins' names, `plugin
 keep their dots.
 
 **Why git plugins are fetched by running `git`**, not with libgit2 or gitoxide: no dependency, and git's own
-configuration applies (credentials, SSH keys, proxies, `insteadOf`). Only `plugin sync`, `plugin update` and `plugin check` run it;
+configuration applies (credentials, SSH keys, proxies, `insteadOf`). Only `plugin sync`, `plugin update`, `plugin fetch` and `plugin check` run it;
 startup reads `plugins.lock` and looks for the extracted commits, so it never touches the network.
 
 **Grouped settings.** luish's own options are bits in `Options` (so nothing on a hot path changes), named
@@ -1620,7 +1620,14 @@ no plugin completer, as luish's own completer skips it as a
   written. `plugin check` resolves the same way without fetching (`Fetching::No`), then asks for each pin's ref with
   `git ls-remote` (`fetch::remote_commit`, preferring the peeled `^{}` line of an annotated tag, since pins hold
   commits), so it touches neither the cache nor the data directory, and prints a line for each source (`-q`: only
-  those with updates, and those not installed). A GitHub source that moved also gets a `compare` link
+  those with updates, and those not installed). `plugin fetch` (`fetch_updates`) resolves as `update` does
+  (`Fetching::Update`, so the new commits are fetched and extracted into the data directory, and their manifests'
+  dependencies resolved), but writes no lock: it prints `check`'s kind of line for each source, comparing with the
+  lock, and a fetch of all the sources (no names, nothing failed) writes `updates.toml` in the cache directory
+  (`updates_path`): each source with a newer commit, as in the lock, with the commit it was `locked` at, so a reader
+  can tell an update recorded from one already applied (the lock no longer at `locked`) without `plugin update`
+  having to touch the file. Its time is when the last full fetch ran. Nothing reads it yet: it is for a periodic
+  background fetch that warns of updates (Phase 11). A GitHub source that moved also gets a `compare` link
   (`compare_url`).
 - **Releases of a source** (`release = "luish"`, `GitRef::Release`): the ref holds the running luish's `X.Y`
   (`luish_minor`), so it is in pins and the lock as `release = "X.Y"`, and after an upgrade the pin no longer matches

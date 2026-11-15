@@ -10,6 +10,7 @@ plugin run file|-c code [arg...]
 plugin add [-y] plugin [name]
 plugin sync [-q]
 plugin update [-q] [source...]
+plugin fetch [-q] [source...]
 plugin check [-q]
 ```
 
@@ -108,10 +109,18 @@ date, pinned to a commit (`rev`, which has nothing newer) or has a newer
 commit than the locked one, and which sources aren't installed, without
 fetching or changing anything; with `-q` it prints only the sources that can
 be updated and those that aren't installed. Its exit status is 0 unless a
-source couldn't be checked. Interactive shells load the plugins in
+source couldn't be checked. `plugin fetch` fetches and installs the newest
+commit of each git source (or of the sources named), as `plugin update`
+does, but without changing `plugins.lock`, so that a later `plugin update`
+needn't download them; it says, as `plugin check` does, which sources have a
+newer commit than the locked one (`Update fetched`) and which aren't locked
+yet, and, with `-q`, only those that can be updated. A fetch of all the
+sources records the ones that can be updated in
+`$XDG_CACHE_HOME/luish/plugins/updates.toml`. Its exit status is 0 unless a
+source couldn't be fetched. Interactive shells load the plugins in
 `plugins.enabled` at startup, from the commits in `plugins.lock`, without
 running git. With `--no-plugins`, `plugin load`, `plugin add`, `plugin
-sync`, `plugin update` and `plugin check` do nothing.
+sync`, `plugin update`, `plugin fetch` and `plugin check` do nothing.
 
 `plugin` is a built-in only in interactive shells (and their subshells).
 Anywhere, `__luish_internal plugin` does the same.

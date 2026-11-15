@@ -3,13 +3,15 @@
 //!
 //! - `$XDG_CACHE_HOME/luish/plugins/git/REPO-HASH/` (by default in
 //!   `~/.cache`): a bare repository per URL, fetched into shallowly. Only
-//!   `plugin sync` and `plugin update` use it, so it can be removed;
+//!   `plugin sync`, `plugin update` and `plugin fetch` use it, so it can be
+//!   removed;
 //! - `$XDG_DATA_HOME/luish/plugins/src/REPO-HASH/COMMIT/` (by default in
 //!   `~/.local/share`): the files of one commit, from `git archive`,
 //!   renamed into place once complete, so a directory that exists is
-//!   complete. Startup needs these.
+//!   complete. Startup needs these (`plugin fetch` puts the newest commits
+//!   here before `plugin update` locks them).
 //!
-//! Only `plugin sync`, `plugin update` and `plugin check` (which only runs
+//! Only `plugin sync`, `plugin update`, `plugin fetch` and `plugin check` (which only runs
 //! `git ls-remote`) come here. Startup only looks for the directories of the
 //! locked commits, and never runs git.
 

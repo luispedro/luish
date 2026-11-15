@@ -1408,6 +1408,7 @@ impl ShellHelper {
                             &[
                                 b"add".to_vec(),
                                 b"check".to_vec(),
+                                b"fetch".to_vec(),
                                 b"list-available".to_vec(),
                                 b"list-loaded".to_vec(),
                                 b"load".to_vec(),

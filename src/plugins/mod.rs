@@ -239,7 +239,7 @@ pub fn complete(sh: &mut Shell, words: &[Vec<u8>], index: usize) -> Result<Compl
 }
 
 const USAGE: &str = "usage: plugin load NAME|PATH [OPTION=VALUE...]..., plugin load -c CODE NAME, plugin list-loaded, plugin list-available [-a], plugin unload NAME..., \
-                     plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [SOURCE...], plugin check [-q]";
+                     plugin run FILE|-c CODE [ARG...], plugin add [-y] PLUGIN [NAME], plugin sync [-q], plugin update [-q] [SOURCE...], plugin fetch [-q] [SOURCE...], plugin check [-q]";
 
 /// The `plugin` built-in (interactive shells only, like `help`).
 pub fn plugin(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
@@ -249,7 +249,8 @@ pub fn plugin(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
 /// `plugin load NAME|PATH [OPTION=VALUE...]...`, `plugin load -c CODE NAME`, `plugin list-loaded`, `plugin list-available
 /// [-a]`, `plugin unload NAME...`, `plugin run FILE|-c CODE [ARG...]`,
 /// `plugin add [-y] PLUGIN [NAME]`, `plugin
-/// sync [-q]`, `plugin update [-q] [SOURCE...]` and `plugin check [-q]`, also available as `__luish_internal
+/// sync [-q]`, `plugin update [-q] [SOURCE...]`, `plugin fetch [-q] [SOURCE...]` and `plugin check [-q]`, also
+/// available as `__luish_internal
 /// plugin`. `name` is the command, for error messages.
 ///
 /// `plugin restore NAME PATH [OPTION=VALUE...]`, which `savestate` prints,
@@ -319,7 +320,7 @@ pub fn run(sh: &mut Shell, name: &[u8], argv: &[Vec<u8>]) -> ExecResult {
             list_names(sh, sub == b"list-loaded", &names, &mut out);
             Ok(sh.out_status(&out))
         }
-        Some(sub @ (b"sync" | b"update")) => {
+        Some(sub @ (b"sync" | b"update" | b"fetch")) => {
             let quiet = args
                 .iter()
                 .take_while(|a| matches!(a.as_slice(), b"-q" | b"--quiet"))
@@ -327,6 +328,7 @@ pub fn run(sh: &mut Shell, name: &[u8], argv: &[Vec<u8>]) -> ExecResult {
             match (sub, &args[quiet..]) {
                 (b"sync", []) => sync(sh, name, None, quiet > 0),
                 (b"update", names) => sync(sh, name, Some(names), quiet > 0),
+                (b"fetch", names) => prefetch(sh, name, names, quiet > 0),
                 _ => {
                     sh.berr(name, USAGE);
                     Ok(2)
@@ -1208,6 +1210,21 @@ fn sync(sh: &mut Shell, cmd: &[u8], update: Option<&[Vec<u8>]>, quiet: bool) -> 
 
 #[cfg(not(feature = "plugins"))]
 fn sync(sh: &mut Shell, cmd: &[u8], _: Option<&[Vec<u8>]>, _: bool) -> ExecResult {
+    sh.berr(cmd, "luish was built without plugin support");
+    Ok(1)
+}
+
+/// `plugin fetch`.
+#[cfg(feature = "plugins")]
+fn prefetch(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], quiet: bool) -> ExecResult {
+    if sh.no_plugins {
+        return Ok(0);
+    }
+    package::fetch_updates(sh, cmd, names, quiet)
+}
+
+#[cfg(not(feature = "plugins"))]
+fn prefetch(sh: &mut Shell, cmd: &[u8], _: &[Vec<u8>], _: bool) -> ExecResult {
     sh.berr(cmd, "luish was built without plugin support");
     Ok(1)
 }

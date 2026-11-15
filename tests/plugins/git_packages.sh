@@ -3,7 +3,9 @@
 # never git. `plugin sync` doesn't move a pinned source; `plugin update`
 # does. Plugins that aren't installed are reported, and the startup cache
 # isn't written until they are. `plugin check` says which sources have newer
-# commits, without changing anything. `-q` makes `sync` and `update` quiet.
+# commits, without changing anything; `plugin fetch` fetches and installs
+# them, without changing plugins.lock, and records which sources it found
+# updates for. `-q` makes `sync` and `update` quiet.
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@b
 export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
 C=$HOME/.config/luish
@@ -54,6 +56,14 @@ echo 'echo "single v2"' > single/init.lsh
 commit single two
 cmd '__luish_internal plugin check; echo "status $?"'
 cmd '__luish_internal plugin check extra; echo "status $?"'
+echo '--- plugin fetch installs the newest commits, but the lock stays'
+cmd '__luish_internal plugin fetch; echo "status $?"'
+sed "s|$HOME|~|g" .cache/luish/plugins/updates.toml
+ls .local/share/luish/plugins/src/single-*
+grep -c '^commit' "$C/plugins.lock"
+cmd '__luish_internal plugin check -q; echo "status $?"'
+cmd '__luish_internal plugin fetch -q; echo "status $?"'
+cmd '__luish_internal plugin fetch nosuch; echo "status $?"'
 echo '--- plugin sync does not move a pinned source'
 cmd '__luish_internal plugin sync; echo "status $?"'
 cmd '__luish_internal plugin sync -q; echo "status $?"'
@@ -65,6 +75,8 @@ run 'true'
 cmd '__luish_internal plugin update; echo "status $?"'
 cmd '__luish_internal plugin check; echo "status $?"'
 cmd '__luish_internal plugin update nosuch; echo "status $?"'
+cmd '__luish_internal plugin fetch -q; echo "status $?"'
+sed "s|$HOME|~|g" .cache/luish/plugins/updates.toml
 echo '--- a removed data directory: not installed, and synced again at the same commit'
 rm -rf .local/share/luish
 run 'true'

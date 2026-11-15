@@ -2393,6 +2393,144 @@ pub fn check(sh: &mut Shell, cmd: &[u8], quiet: bool) -> ExecResult {
     Ok(status)
 }
 
+/// The record of the last full `plugin fetch`: the git sources that have a
+/// newer commit than `plugins.lock`, fetched and installed. Its time is when
+/// it ran.
+fn updates_path(sh: &Shell) -> Option<Vec<u8>> {
+    let mut p = crate::startcache::cache_dir(sh)?;
+    p.extend_from_slice(b"/plugins/updates.toml");
+    Some(p)
+}
+
+/// The text of [`updates_path`]: each source with an update, as in
+/// `plugins.lock`, with the commit it is locked at (`locked`), so that an
+/// update recorded is one only while the lock is still at that commit.
+fn updates_text(updates: &[(&Pin, &str)]) -> String {
+    let mut out = String::from("# Written by luish (plugin fetch). Don't edit.\n");
+    out.push_str(&format!("version = {LOCK_VERSION}\n"));
+    for (p, locked) in updates {
+        out.push_str(&format!("\n[[source]]\nurl = {}\n", toml_str(&p.url)));
+        if let Some((k, v)) = p.at.field() {
+            out.push_str(&format!("{k} = {}\n", toml_str(v)));
+        }
+        out.push_str(&format!("locked = {}\n", toml_str(locked)));
+        out.push_str(&format!("commit = {}\n", toml_str(&p.commit)));
+    }
+    out
+}
+
+/// `plugin fetch [-q] [NAME...]`: fetches and installs the newest commits, as
+/// `plugin update` does, but leaves `plugins.lock` alone, so that a later
+/// `plugin update` has them already. Says, as `plugin check` does, which
+/// sources have a newer commit than the locked one (with `quiet`, only
+/// those). A fetch of all the sources records those in [`updates_path`].
+/// The status is 0 unless something couldn't be fetched.
+pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], quiet: bool) -> ExecResult {
+    let (config, _, old) = match read_state(sh, cmd) {
+        Ok(state) => state,
+        Err(status) => return Ok(status),
+    };
+    let names: Vec<String> = names.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect();
+    let all = names.is_empty();
+    let ui = Ui::new(sh);
+    let mut r = Resolver::new(sh, &config, old.clone(), Fetching::Update(names.clone()));
+    r.verbose = !quiet;
+    r.ui = ui;
+    let (enabled, mut failed) = resolve_all(&mut r, &config);
+    for n in &names {
+        if !r.updated.contains(n) {
+            r.problems.push(Problem {
+                loc: None,
+                msg: format!("{n}: no such git source"),
+            });
+            failed = true;
+        }
+    }
+    failed |= r.interrupted;
+    let (used, problems, warnings, ui) = (r.used, r.problems, r.warnings, r.ui);
+    print_problems(sh, Some(cmd), &warnings);
+    print_problems(sh, Some(cmd), &problems);
+    if failed {
+        return Ok(1);
+    }
+    let mut out = String::new();
+    let mut updates = Vec::new();
+    let (mut fixed, mut new) = (0, 0);
+    for (pin, label) in &used {
+        let what = provides(&enabled, label);
+        let at = format!("at {}", short(&pin.commit));
+        let line = match old.iter().find(|p| p.url == pin.url && p.at == pin.at) {
+            None => {
+                new += 1;
+                ui.line(&[
+                    (Paint::Warn, "Not locked:"),
+                    (Paint::Name, label),
+                    (Paint::Dim, &at),
+                    (Paint::Dim, &what),
+                ])
+            }
+            Some(p) if p.commit != pin.commit => {
+                updates.push((pin, p.commit.as_str()));
+                let range = format!("{}..{}", short(&p.commit), short(&pin.commit));
+                let mut line = ui.line(&[
+                    (Paint::Update, "Update fetched:"),
+                    (Paint::Name, label),
+                    (Paint::Dim, &range),
+                    (Paint::Dim, &what),
+                ]);
+                if let Some(link) = compare_url(&pin.url, &p.commit, &pin.commit) {
+                    line.push_str(&format!("   {}\n", ui.paint(Paint::Dim, &link)));
+                }
+                line
+            }
+            Some(_) if matches!(pin.at, GitRef::Rev(_)) => {
+                fixed += 1;
+                ui.line(&[
+                    (Paint::Ok, "Pinned:"),
+                    (Paint::Name, label),
+                    (Paint::Dim, &at),
+                    (Paint::Dim, &what),
+                ])
+            }
+            Some(_) => ui.line(&[
+                (Paint::Ok, "Up to date:"),
+                (Paint::Name, label),
+                (Paint::Dim, &at),
+                (Paint::Dim, &what),
+            ]),
+        };
+        if !quiet || updates.last().is_some_and(|(p, _)| std::ptr::eq(*p, pin)) {
+            out.push_str(&line);
+        }
+    }
+    if let (true, Some(file)) = (all, updates_path(sh))
+        && let Err(e) = write_file(&file, &updates_text(&updates))
+    {
+        sh.berr(cmd, e);
+        return Ok(1);
+    }
+    if !quiet {
+        let sources = count(used.len(), "git source");
+        let pinned = match fixed {
+            0 => String::new(),
+            n => format!(", {n} pinned to a commit"),
+        };
+        let not_locked = match new {
+            0 => String::new(),
+            n => format!(", {n} not locked"),
+        };
+        out.push_str(&match (updates.len(), new) {
+            _ if used.is_empty() => ui.line(&[(Paint::Dim, "No git sources to fetch")]),
+            (0, 0) => ui.line(&[(Paint::Ok, &format!("{sources} up to date{pinned}"))]),
+            (n, _) => ui.line(&[(
+                Paint::Update,
+                &format!("{n} of {sources} can be updated{not_locked}{pinned} (run plugin update)"),
+            )]),
+        });
+    }
+    Ok(sh.out_status(out.as_bytes()))
+}
+
 /// The path of the plugin that `plugin load ARG` loads from a source (`ARG`
 /// a source, or `SOURCE/PATH`), if it is installed. For `plugin unload`.
 pub fn location(sh: &mut Shell, arg: &[u8]) -> Option<Vec<u8>> {
