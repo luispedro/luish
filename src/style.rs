@@ -12,7 +12,7 @@
 //! Names are dotted, and a name falls back to its parent field by field
 //! (`command.alias` takes what it doesn't set from `command`), as in helix;
 //! the names that aren't parts of the line then fall back to a `ui.*` name
-//! by what they mean ([`UI_FALLBACKS`]).
+//! or a part of the line by what they mean ([`FALLBACKS`]).
 //! The names in [`ROLES`] are luish's own and validated; other names are
 //! free (for prompts and plugins), unless they start with a role's first
 //! component, so that typos are caught.
@@ -110,13 +110,17 @@ pub const ROLES: &[&str] = &[
     "ui.strong",
 ];
 
-/// The names that fall back to a `ui.*` name, by what they mean, after
-/// their own parents: so a scheme that sets the five `ui.*` names colours
-/// all of them, and new names here add nothing for schemes to fill.
-const UI_FALLBACKS: &[(&str, &str)] = &[
+/// The names that fall back to another by what they mean, after their own
+/// parents: to a `ui.*` name, so that a scheme that sets the five `ui.*`
+/// names colours all of them, or to a part of the line that is the same
+/// thing (the menu's directories and executables are coloured as they are
+/// as commands); so new names here add nothing for schemes to fill.
+const FALLBACKS: &[(&str, &str)] = &[
     ("menu.description", "ui.dim"),
     ("menu.prefix", "ui.dim"),
     ("menu.group", "ui.strong"),
+    ("menu.directory", "command.directory"),
+    ("menu.executable", "command.external"),
     ("suggestion", "ui.dim"),
     ("warning", "ui.warn"),
     ("plugin.name", "ui.strong"),
@@ -572,18 +576,18 @@ pub fn parent(name: &str) -> Option<&str> {
     name.rfind('.').map(|i| &name[..i])
 }
 
-/// The `ui.*` name that `name` falls back to after its parents
-/// ([`UI_FALLBACKS`]).
-pub fn ui_fallback(name: &str) -> Option<&'static str> {
-    UI_FALLBACKS.iter().find(|f| f.0 == name).map(|f| f.1)
+/// The name that `name` falls back to after its parents, by what it means
+/// ([`FALLBACKS`]).
+pub fn by_meaning(name: &str) -> Option<&'static str> {
+    FALLBACKS.iter().find(|f| f.0 == name).map(|f| f.1)
 }
 
 /// The names `name` takes its style from, in order: itself, its parents,
-/// then its `ui.*` name and that one's parent (`jobs.running`, `jobs`,
-/// `ui.ok`, `ui`).
+/// then the name it means ([`by_meaning`]) and that one's parents
+/// (`jobs.running`, `jobs`, `ui.ok`, `ui`).
 pub fn fallbacks(name: &str) -> impl Iterator<Item = &str> {
     let own = std::iter::successors(Some(name), |n| parent(n));
-    let first: Option<&str> = ui_fallback(name);
+    let first: Option<&str> = by_meaning(name);
     let ui = std::iter::successors(first, |n| parent(n));
     own.chain(ui)
 }
@@ -1240,9 +1244,22 @@ mod tests {
             fallbacks("command.alias").collect::<Vec<_>>(),
             ["command.alias", "command"]
         );
-        // Every fallback is a role, and so is every name it covers.
-        for (from, to) in UI_FALLBACKS {
-            assert!(ROLES.contains(from) && ROLES.contains(to) && to.starts_with("ui."));
+        // The menu's directories and executables are coloured as commands,
+        // in a scheme that doesn't set them.
+        st.set_in_scheme("s", "command", parse("#87d7af").unwrap());
+        st.set_in_scheme("s", "command.directory", parse("bold blue").unwrap());
+        let r = st.resolver(Some("s"));
+        assert_eq!(r.get("menu.directory").text(), "bold blue");
+        assert_eq!(r.get("menu.executable").text(), "#87d7af");
+        assert_eq!(
+            fallbacks("menu.directory").collect::<Vec<_>>(),
+            ["menu.directory", "menu", "command.directory", "command"]
+        );
+        // Every fallback is a role, and so is every name it covers; the
+        // menus and plugin's output that aren't files go to the ui.* names.
+        for (from, to) in FALLBACKS {
+            assert!(ROLES.contains(from) && ROLES.contains(to));
+            assert!(to.starts_with("ui.") || from.starts_with("menu.") && to.starts_with("command."));
         }
     }
 

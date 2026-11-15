@@ -584,8 +584,11 @@ to colour the menus and `plugin`'s output, and new ones like them:
 | `ui.bad` | `plugin.error` |
 | `ui.dim` | `menu.description`, `menu.prefix`, `suggestion`, `plugin.dim`, `jobs.pid`, `jobs.done` |
 | `ui.strong` | `menu.group`, `plugin.name`, `jobs.number`, `jobs.key` |
+| `command.directory` | `menu.directory` |
+| `command.external` | `menu.executable` |
 
-A name's own parent comes first: `jobs.stopped` takes what it doesn't set from `jobs`, then from `ui.warn`. `error` is added to the
+(The last two aren't `ui.*` names: the menu's directories and programs are coloured as they are as commands, then as
+`command`.) A name's own parent comes first: `jobs.stopped` takes what it doesn't set from `jobs`, then from `ui.warn`. `error` is added to the
 style of the text with a syntax error, `warning` to that of a likely mistake, and `path` and `path.prefix` to that of a word that names a file (see
 above). More names exist already, for distinctions the highlighter doesn't make yet (`style` lists them). Other names, such as `git.branch` or `prompt.dir`, are free for plugins and prompts (`%[style:prompt.dir]`, see
 [Prompts](#prompts)) to use, but not those that start like a name of luish's (`command.nosuch` is an error).

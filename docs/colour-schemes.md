@@ -58,15 +58,15 @@ Some names aren't parts of the line, and need setting in any scheme that doesn't
 | `error` | added to text with a syntax error | `red underline` |
 | `path`, `path.prefix` | added to words that name files, with `setopt highlight.paths` | `underline` |
 | `menu.selected` | the selection in the completion menu | `reverse` |
-| `menu.directory` | directories in the completion menu | `bold blue` |
-| `menu.executable` | executable files in the completion menu | `green` |
 
 `error`, `warning`, `path` and `path.prefix` are added on top of the text's own style. An attribute such as `underline` keeps
 the text's colour; a colour replaces it.
 
 The rest of what the shell shows (the completion menu's descriptions, headings and shaded prefixes, autosuggestions,
 the output of `plugin` and the menu of `jobs -i`) falls back to five names by what they mean, so these are enough for
-all of it:
+all of it (and the menu's directories and executables, `menu.directory` and `menu.executable`, are coloured as
+directories and other programs are as commands, `command.directory` and `command.external`, in a scheme that doesn't
+set them; `default-dark` sets them to `bold blue` and `green`):
 
 | Name | For | In `default-dark` |
 |---|---|---|
@@ -83,7 +83,7 @@ comes before its `ui.*` name, so `jobs = "italic"` makes the whole `jobs -i` men
 
 A scheme starts empty: it has only what it sets and what it inherits. Without `inherits`, what it doesn't set has the
 terminal's default colours, including the completion menu's selection (which is then invisible: set
-`menu.selected`) and its directories and executables (`menu.directory`, `menu.executable`).
+`menu.selected`).
 
 Inheriting from `default-dark` is quicker, but its specific names win over your general ones: a name takes its
 value from the first scheme that sets it, and only then falls back to its parent. With the scheme above, aliases are
@@ -119,6 +119,8 @@ assign = "blue"
 error = "red underline"
 path = "underline"
 "menu.selected" = "reverse"
+"menu.directory" = "bold blue"
+"menu.executable" = "green"
 "ui.ok" = "green"
 "ui.warn" = "yellow"
 "ui.bad" = "bold red"

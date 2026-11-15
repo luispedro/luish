@@ -1128,11 +1128,12 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   built-in pair). The built-in schemes are const tables, made into a `Scheme` when looked up; changing one with `style
   -s` copies it first, but `-i` (which the saved state uses to start each scheme) defines an empty one, so a replayed
   state is exact. `Resolver::value` takes a name's value from the first layer that has it (user, then the scheme
-  chain, then plugins), and `get` then walks `style::fallbacks`: the parents, then the name's `ui.*` name
-  (`UI_FALLBACKS`, by meaning: `ui.ok`, `ui.warn`, `ui.bad`, `ui.dim`, `ui.strong`) and its parent, so a scheme's
+  chain, then plugins), and `get` then walks `style::fallbacks`: the parents, then the name it means (`FALLBACKS`:
+  `ui.ok`, `ui.warn`, `ui.bad`, `ui.dim`, `ui.strong`, or for `menu.directory` and `menu.executable`
+  `command.directory` and `command.external`) and its parents, so a scheme's
   specific name beats the user's general one, and `jobs` beats `ui.ok` for `jobs.running`. The built-in schemes set
-  only the `ui.*` names for what isn't the line, so a scheme that inherits them and sets `ui.ok` changes everything
-  under it; a new name for the interface should get an entry in `UI_FALLBACKS`, not values in the built-in schemes,
+  only the `ui.*` names for what isn't the line (and `menu.directory` and `menu.executable`), so a scheme that inherits them and sets `ui.ok` changes everything
+  under it; a new name for the interface should get an entry in `FALLBACKS`, not values in the built-in schemes,
   so that schemes don't need more names. `style NAME` lists the same chain.
   Names in `ROLES` are fixed; another name is free unless its first component is a role's (then it must be in
   `ROLES`) or it has no dot and is within edit distance 2 of a top-level role ("did you mean"). Undefined schemes
