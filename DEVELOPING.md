@@ -1527,7 +1527,9 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   offers all tracked files once a revision or range is given, `git log` (and `shortlog`, `whatchanged`, `rev-list`)
   revisions and tracked files, and only revisions within a range word; its candidates are in groups: `commands`
   and `aliases`, `branches`, `tags`, `remote branches` (told apart by `%(refname:rstrip=-2)`) and `files`, with
-  `HEAD` in none; tested in `tests/plugins/git_completion.sh`) and
+  `HEAD` in none; tested in `tests/plugins/git_completion.sh`; `git submodule`, whose options git doesn't list, has
+  its own lists of commands and options, and the submodules are the index's entries of mode 160000 from
+  `ls-files --stage`, tested in `tests/plugins/git_submodule.sh`) and
   `bash-completion/` (a default completer that runs bash-completion in bash through `bridge.bash`; about 50 ms per
   Tab, since bash sources `bash_completion` each time). Outside bash's own completion, compgen doesn't undo
   the quoting bash-completion gives the word (`~` as `\~`), so the bridge replaces the quoting functions; its

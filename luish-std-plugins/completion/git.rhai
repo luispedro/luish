@@ -1,9 +1,9 @@
 // Completion for git (the completer is `complete`, which extension.rhai
 // registers): its commands (with descriptions) and aliases, the
 // options of its commands (which git lists itself), and, depending on the
-// command, branches, tags, remotes, stashes, worktrees and the files that
-// the command can act on (modified files for `git add`, staged ones for
-// `git restore --staged`, ...). A command that is a program of its own
+// command, branches, tags, remotes, stashes, worktrees, submodules and the
+// files that the command can act on (modified files for `git add`, staged
+// ones for `git restore --staged`, ...). A command that is a program of its own
 // (`git annex` is `git-annex`) is handed over to that program's completer.
 //
 // git runs with the options of the command line that choose the repository
@@ -189,9 +189,14 @@ fn worktrees(g) {
 // directory at a time: a file under a directory that the word doesn't
 // reach yet gives the directory.
 fn files(g, args, cur) {
+    by_directory(git_lines(g, ["-c", "core.quotePath=false"] + args), cur)
+}
+
+// The paths `list` that start with `cur`, one directory at a time.
+fn by_directory(list, cur) {
     let out = [];
     let seen = #{};
-    for f in git_lines(g, ["-c", "core.quotePath=false"] + args) {
+    for f in list {
         if f == "" || !f.starts_with(cur) || seen.contains(f) {
             continue;
         }
@@ -220,6 +225,110 @@ fn modified(g, cur) {
 
 fn staged(g, cur) {
     files(g, ["diff", "--cached", "--name-only", "--relative"], cur)
+}
+
+// The submodules (their paths, relative to the current directory): the
+// entries of the index that are commits.
+fn submodules(g, cur) {
+    let paths = [];
+    for l in git_lines(g, ["-c", "core.quotePath=false", "ls-files", "--stage"]) {
+        if l.starts_with("160000 ") {
+            paths.push(l.sub_string(l.index_of('\t') + 1));
+        }
+    }
+    by_directory(paths, cur)
+}
+
+// The commands of `git submodule`.
+fn submodule_commands() {
+    [
+        #{value: "add", desc: "Add a repository as a submodule"},
+        #{value: "status", desc: "Show the status of the submodules"},
+        #{value: "init", desc: "Register submodules in the configuration"},
+        #{value: "deinit", desc: "Unregister submodules and empty their directories"},
+        #{value: "update", desc: "Check out the commits the superproject records"},
+        #{value: "set-branch", desc: "Set the branch a submodule follows"},
+        #{value: "set-url", desc: "Change the URL of a submodule"},
+        #{value: "summary", desc: "Show the commits that changed in submodules"},
+        #{value: "foreach", desc: "Run a command in each submodule"},
+        #{value: "sync", desc: "Copy the submodules' URLs to their configuration"},
+        #{value: "absorbgitdirs", desc: "Move submodules' git directories into the superproject's"},
+    ]
+}
+
+// The options of `git submodule` that take the next word as their value.
+fn submodule_takes_value(w) {
+    w in ["-b", "--branch", "--name", "--reference", "-n", "--summary-limit", "--depth", "-j", "--jobs"]
+}
+
+// The words of `git submodule` that aren't options or their values.
+fn submodule_operands(args) {
+    let out = [];
+    let skip = false;
+    for a in args {
+        if skip {
+            skip = false;
+        } else if a.starts_with("-") {
+            skip = submodule_takes_value(a);
+        } else {
+            out.push(a);
+        }
+    }
+    out
+}
+
+// The options of `git submodule` and of its command (the first operand in
+// `args`), which git doesn't list.
+fn submodule_options(args) {
+    let ops = submodule_operands(args);
+    let common = ["--quiet"];
+    if ops.is_empty() {
+        return common + ["--cached"];
+    }
+    common + switch ops[0] {
+        "add" => ["-b", "--branch", "--force", "--name", "--reference", "--depth"],
+        "status" => ["--cached", "--recursive"],
+        "deinit" => ["--force", "--all"],
+        "update" => [
+            "--init", "--remote", "--no-fetch", "--force", "--checkout", "--merge", "--rebase",
+            "--recommend-shallow", "--no-recommend-shallow", "--reference", "--recursive", "--depth", "--jobs",
+            "--single-branch", "--no-single-branch", "--filter=",
+        ],
+        "set-branch" => ["--default", "--branch"],
+        "summary" => ["--cached", "--files", "--summary-limit"],
+        "foreach" | "sync" => ["--recursive"],
+        _ => [],
+    }
+}
+
+// The candidates for an argument of `git submodule`.
+fn submodule_arguments(g, args, cur) {
+    let dd = args.index_of("--") >= 0;
+    let prev = if args.is_empty() { "" } else { args[-1] };
+    if submodule_takes_value(prev) {
+        return if prev == "--reference" { () } else { [] };
+    }
+    let ops = submodule_operands(args);
+    if ops.is_empty() {
+        return submodule_commands();
+    }
+    switch ops[0] {
+        "status" | "init" | "deinit" | "update" | "sync" | "absorbgitdirs" | "set-branch" => submodules(g, cur),
+        "set-url" => if ops.len() == 1 { submodules(g, cur) } else { [] },
+        // A commit, then the submodules.
+        "summary" => {
+            if dd || ops.len() > 1 {
+                submodules(g, cur)
+            } else {
+                let r = revisions(g, cur);
+                if type_of(r) == "map" { r } else { r + in_group(submodules(g, cur), "submodules") }
+            }
+        }
+        // The command, then its arguments.
+        "foreach" => if ops.len() == 1 { sh::commands(cur) } else { () },
+        // The repository, then the path.
+        _ => (),
+    }
 }
 
 // Values for `--option=`, as a completion of the part after `=`.
@@ -417,6 +526,7 @@ fn arguments(g, cmd, args, cur, depth) {
                 revisions(g, cur)
             }
         }
+        "submodule" => submodule_arguments(g, args, cur),
         "help" => commands(g),
         _ => {
             // An alias completes as the command it stands for.
@@ -520,7 +630,11 @@ fn complete(words, i) {
             return option_value(cur);
         }
         let real = resolve(g, cmd);
-        let extra = if real in ["log", "show", "whatchanged", "shortlog"] { log_options() } else { [] };
+        let extra = switch real {
+            "log" | "show" | "whatchanged" | "shortlog" => log_options(),
+            "submodule" => submodule_options(args),
+            _ => [],
+        };
         return options(g, real, cur, extra);
     }
     arguments(g, cmd, args, cur, 0)

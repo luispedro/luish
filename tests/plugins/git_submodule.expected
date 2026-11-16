@@ -1,0 +1,63 @@
+=== commands
+--- git submodule 
+absorbgitdirs 	Move submodules' git directories into the superproject's
+add 	Add a repository as a submodule
+deinit 	Unregister submodules and empty their directories
+foreach 	Run a command in each submodule
+init 	Register submodules in the configuration
+set-branch 	Set the branch a submodule follows
+set-url 	Change the URL of a submodule
+status 	Show the status of the submodules
+summary 	Show the commits that changed in submodules
+sync 	Copy the submodules' URLs to their configuration
+update 	Check out the commits the superproject records
+status 0
+--- git submodule u
+update 	Check out the commits the superproject records
+status 0
+--- git submodule --quiet st
+status 	Show the status of the submodules
+status 0
+=== submodules
+--- git submodule update 
+ext/
+other 
+status 0
+--- git submodule update --init 
+ext/
+other 
+status 0
+--- git submodule update ext/
+ext/lib 
+status 0
+--- git submodule set-url other 
+status 1
+--- git submodule summary 
+HEAD 
+branches:
+main 
+submodules:
+ext/
+other 
+status 0
+=== options and their values
+--- git submodule --
+--cached 
+--quiet 
+status 0
+--- git submodule deinit --
+--all 
+--force 
+--quiet 
+status 0
+--- git submodule add -b 
+status 1
+--- git submodule add -b x --name y 
+ext/
+other/
+tracked 
+status 0
+=== in a subdirectory
+--- git submodule status 
+lib 
+status 0

@@ -1,4 +1,5 @@
 Unreleased
+    * git completion: git submodule's commands, options and submodules
     * mapfile (and readarray): lines into an array, as in bash
     * cmd | mapfile a, which loses the array, is highlighted as a warning
       (the new style `warning`, as ui.warn)
