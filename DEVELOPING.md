@@ -953,7 +953,9 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   added, so `fc` leaves it out; `fc -s`/`-e` call `remove_current` and add what they run. `interactive::with_history`
   borrows the editor's `RefCell`: never run commands inside its closure. `fc` re-running `fc` is limited to 4 levels
   (dash's `MAXHISTLOOPS`). The reference for `fc` is upstream dash's `histedit.c` (`histcmd`, `str_to_event`) plus
-  POSIX; bash was used to check how the `fc` entry itself is treated.
+  POSIX; bash was used to check how the `fc` entry itself is treated. As in zsh, `run_incremental` also adds a
+  command with a syntax error, and on Ctrl-C at `PS2` the lines entered before (`buf`, without the one being edited);
+  test: `interrupted_history` in `tests/interactive.rs`.
 - **History file** (`histfile.rs`): zsh's extended format (metafied; `\` before embedded newlines and a space after a
   final `\`), and luish's old `#V2` is still read. Appends under an `fcntl` lock (mode 0600, creating the directory);
   trims through a temporary file past 20% over `SAVEHIST`. With `history.share`, one `stat` before each prompt when
@@ -1954,6 +1956,7 @@ truncates when it relocates the package.
 | A directory as a command | `builtins/autocd.sh` (zsh) |
 | `bindkey` | `builtins/bindkey.sh` (same as dash), `builtins/internal_bindkey.sh`, `line_editor_keys` in `tests/interactive.rs` |
 | `style`, colour schemes | `builtins/internal_style.sh`, `misc/config_toml_style.sh`, `tests/plugins/manifest_style.sh`, `syntax_highlighting` in `tests/interactive.rs` |
+| History of interrupted commands and syntax errors | `interrupted_history` in `tests/interactive.rs` |
 | History file | `history_file` and `share_history` in `tests/interactive.rs`, unit tests in `interactive/histfile.rs` |
 | History expansion | `history_expansion` in `tests/interactive.rs`, unit tests in `interactive/bang.rs` |
 | `alias`, `unalias` options | `builtins/alias_options.sh` (zsh), `builtins/alias_deviations.sh` |

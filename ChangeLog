@@ -1,4 +1,6 @@
 Unreleased
+    * History keeps commands with syntax errors, and the lines entered
+      before Ctrl-C at the PS2 prompt, as in zsh
     * git completion: git submodule's commands, options and submodules
     * mapfile (and readarray): lines into an array, as in bash
     * cmd | mapfile a, which loses the array, is highlighted as a warning

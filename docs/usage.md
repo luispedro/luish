@@ -733,6 +733,10 @@ An interactive shell keeps the last `HISTSIZE` commands (1000 by default) in
 its history, where the line editor (Up and Down, Ctrl-R, Alt-.) and `fc` find
 them.
 
+A command with a syntax error is added too, and so are the lines of an
+unfinished command that you entered before pressing Ctrl-C at the `PS2` prompt
+(but not the line you were typing), as in zsh: press Up to fix it.
+
 A command the same as the one before it is not added again. By default, history
 is saved to `$XDG_STATE_HOME/luish/history`; set `HISTFILE` to a different
 value to change that or to an empty value to keep no file.

@@ -1026,6 +1026,9 @@ impl Shell {
                             continuation = true;
                         }
                         Line::Interrupted => {
+                            // The lines entered before are kept in the
+                            // history, to be fixed and run (as in zsh).
+                            input.add_history(self, &buf);
                             lineno += buf.iter().filter(|&&c| c == b'\n').count() as u32;
                             buf.clear();
                             (alias_text, active) = (0, Vec::new());
@@ -1049,6 +1052,8 @@ impl Shell {
                     }
                 }
                 Err(e) => {
+                    // Kept in the history to be fixed, as in zsh.
+                    input.add_history(self, &buf);
                     input.command_starts(self);
                     self.syntax_error(&e);
                     if !self.interactive {

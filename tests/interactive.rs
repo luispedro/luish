@@ -2118,6 +2118,37 @@ fn fc_history() {
 }
 
 #[test]
+fn interrupted_history() {
+    // On Ctrl-C at a continuation prompt, the lines entered are kept in the
+    // history (not the one being edited), and so is a command with a syntax
+    // error, to be fixed, as in zsh.
+    let mut sh = Pty::spawn_term("interrupted-history", "vt100");
+    sh.expect("$ ");
+    sh.send("echo 'one\n");
+    sh.expect("> ");
+    sh.send("two\n");
+    sh.expect("> ");
+    sh.send("three");
+    sh.expect("three");
+    sh.send("\x03");
+    sh.expect("$ ");
+    sh.send("echo )\n");
+    sh.expect("unexpected");
+    sh.expect("$ ");
+    // Ctrl-C on the first line keeps nothing.
+    sh.send("echo four");
+    sh.expect("four");
+    sh.send("\x03");
+    sh.expect("$ ");
+    sh.send("fc -l >h; echo li''sted\n");
+    sh.expect("listed");
+    let text = std::fs::read_to_string(sh.path("h")).unwrap();
+    assert_eq!(text, "1\techo 'one\n\ttwo\n2\techo )\n");
+    sh.send("exit 0\n");
+    assert_eq!(sh.exit_status(), 0);
+}
+
+#[test]
 fn history_expansion() {
     let mut sh = Pty::spawn("bang");
     sh.expect("$ ");
