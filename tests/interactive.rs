@@ -2146,6 +2146,27 @@ fn interrupted_history() {
     assert_eq!(text, "1\techo 'one\n\ttwo\n2\techo )\n");
     sh.send("exit 0\n");
     assert_eq!(sh.exit_status(), 0);
+
+    // Also where the editor reads whole lines (`TERM=dumb`): Ctrl-C ends
+    // the line, there and at the continuation prompt, rather than being
+    // left for later.
+    let mut sh = Pty::spawn("interrupted-dumb");
+    sh.expect("$ ");
+    sh.send("echo one");
+    sh.expect("one");
+    sh.send("\x03");
+    sh.expect("\n$ ");
+    assert_has(&sh.run("echo st=$?"), "\nst=130\n$ ");
+    sh.send("echo 'two\n");
+    sh.expect("> ");
+    sh.send("three");
+    sh.expect("three");
+    sh.send("\x03");
+    sh.expect("\n$ ");
+    assert_eq!(sh.run("echo four"), "echo four\nfour\n$ ");
+    assert_eq!(sh.run("fc -l"), "fc -l\n1\techo st=$?\n2\techo 'two\n3\techo four\n$ ");
+    sh.send("exit 0\n");
+    assert_eq!(sh.exit_status(), 0);
 }
 
 #[test]

@@ -945,9 +945,14 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
 
 - **Keys typed ahead**: rustyline is built with its `buffer-redux` feature, which keeps the bytes a read got past
   the accepted line for the next `readline`; without it they were dropped, so of lines that came in one read (typed
-  quickly, or sent together by tmux or a test) only the first ran. Where rustyline doesn't edit (`TERM=dumb`), it
-  reads whole lines through `std::io::stdin()`, whose buffer keeps them anyway. Test: `type_ahead_lines` in
+  quickly, or sent together by tmux or a test) only the first ran. Test: `type_ahead_lines` in
   `tests/interactive.rs`.
+- **Terminals rustyline doesn't support** (`TERM=dumb`, `UNSUPPORTED`): `edit` writes the prompt and reads the line
+  itself (`read_plain_line`), a byte at a time so that lines typed ahead stay in the terminal's buffer. rustyline's
+  own reading there (`std::io::stdin().read_line`) retries on EINTR, so Ctrl-C (a SIGINT, since the terminal stays
+  in canonical mode) only left the signal pending, and the next line went on with the command (a `PS2` prompt
+  stayed one). On EINTR with SIGINT pending it clears the signal and returns `Line::Interrupted`, as Ctrl-C does in
+  the editor. Test: `interrupted_history` in `tests/interactive.rs`.
 - **History** (`history.rs`) implements rustyline's `History` trait (its `FileHistory` can't remove an entry or keep
   stable numbers). `add_current` marks the newest entry as the running command, also when it was a duplicate and not
   added, so `fc` leaves it out; `fc -s`/`-e` call `remove_current` and add what they run. `interactive::with_history`
