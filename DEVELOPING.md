@@ -639,7 +639,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   shells, as zsh's `checkrunningjobs`) and job control, about any running job, after reaping so that a job that has
   ended doesn't count; nor does one with `nohup` (`disown -h`, `d` in `jobs -i`), which `hup_jobs` skips. It shares dash's `job_warning` counter, so Ctrl-D after one command exits without a second
   warning, as in dash. Its test only reads `job_warning` and the current job unless job control is on, so `exit` in
-  scripts costs nothing more. Tests: `running_jobs_exit_warning`, `running_jobs_no_check` in `tests/interactive.rs`.
+  scripts costs nothing more. The warning ends with a colon and lists the jobs as `jobs` does (dash prints only
+  `You have stopped jobs.`), and passes the line editor a command to suggest at the next line
+  (`interactive::suggest_next`): `fg` for a stopped job, `disown -r` for running ones. Tests:
+  `running_jobs_exit_warning`, `running_jobs_no_check`, `stopped_pipeline_and_exit_warning`,
+  `exit_warning_suggests_command` in `tests/interactive.rs`.
 - `hup_jobs` (`jobs.hup`, on in interactive shells, as zsh's `hup`; dash never sends SIGHUP) sends SIGHUP to each
   job's process group, then SIGCONT to a stopped one, from `Shell::exit` in the main shell with job control. For a
   hangup, interactive shells catch SIGHUP while the option is on and there is no trap (`default_disposition`;
@@ -1204,7 +1208,9 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   `tests/interactive.rs`.
 - **Autosuggestions**: the hint while the cursor is at the end of a non-blank, non-continuation line and the menu
   isn't open; accepted with rustyline's `CompleteHint`. The search goes from the newest entry and stops at the first
-  match. Test: `autosuggestions` in `tests/interactive.rs`.
+  match. A command the shell suggests (`suggest_next`, a thread-local taken by the next first line's `Request`, as
+  `Request::hint`; protocol version 5) comes before the history, and also on an empty line. Tests: `autosuggestions`,
+  `exit_warning_suggests_command` in `tests/interactive.rs`.
 - Tests: `tests/interactive.rs` and unit tests in `complete.rs`, `menu.rs`, `keys.rs`, `highlight.rs`, `rprompt.rs`,
   `history.rs` and `histfile.rs`.
 
@@ -1946,6 +1952,7 @@ truncates when it relocates the package.
 | `**`, `++`, `--`, `,` in arithmetic | `expand/arith_extended.sh` (zsh), `expand/arith_ops.sh` |
 | `disown` | `builtins/disown.sh` (zsh), `builtins/disown_bash.sh` |
 | `exit` with running jobs | `running_jobs_exit_warning`, `running_jobs_no_check` in `tests/interactive.rs` |
+| `exit` with stopped jobs, the warning | `stopped_pipeline_and_exit_warning`, `exit_warning_suggests_command` in `tests/interactive.rs` |
 | SIGHUP to jobs | `hup_jobs_on_exit`, `hup_jobs_on_hangup`, `no_hup_jobs` in `tests/interactive.rs` |
 | `\|&` | `exec/pipe_amp.sh` (zsh) |
 | `;&`, `;\|`, `;;&` in `case` | `parse/case_fallthrough.sh` (zsh), `parse/case_fallthrough_bash.sh` |

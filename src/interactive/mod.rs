@@ -54,6 +54,9 @@ thread_local! {
     /// zsh's buffer stack: text that `print -z` pushed, the last of which
     /// starts the next command line.
     static PUSHED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// A command to suggest at the next command line, with autosuggestions
+    /// (after the warning about jobs when exiting).
+    static HINT: RefCell<Option<String>> = const { RefCell::new(None) };
     /// What history expansion keeps from one line to the next.
     static BANG: RefCell<bang::Memory> = RefCell::default();
     /// Whether the editor can start a line with text: not on the terminals
@@ -272,6 +275,12 @@ pub fn add_history_entry(sh: &Shell, text: &str) {
 /// (`print -z`).
 pub fn push_buffer(text: String) {
     PUSHED.with_borrow_mut(|p| p.push(text));
+}
+
+/// Suggests a command for the next command line (only), shown as an
+/// autosuggestion while the line is empty or starts it.
+pub fn suggest_next(text: String) {
+    HINT.set(Some(text));
 }
 
 /// What to do with a line after history expansion.
@@ -558,6 +567,9 @@ pub struct Request {
     pub transient: bool,
     pub vi: bool,
     pub suggest: bool,
+    /// A command to suggest while the line is empty or starts it (see
+    /// `suggest_next`).
+    pub hint: Option<String>,
     /// Whether to mark the line for the terminal (`integration.rs`).
     pub marks: bool,
     pub names: Names,
@@ -626,6 +638,7 @@ fn request(sh: &mut Shell, continuation: bool, pending: &[u8]) -> Request {
         vi: sh.opt(Opt::Vi),
         // Not for the continuation lines of a command.
         suggest: sh.opt(Opt::Autosuggest) && !continuation,
+        hint: if continuation { None } else { HINT.take() },
         marks,
         names: names(sh),
         colors,
@@ -690,6 +703,7 @@ pub fn edit_value(sh: &mut Shell, v: ValueEdit) -> Result<Line, &'static str> {
         transient: sh.opt(Opt::TransientRprompt),
         vi: v.vi,
         suggest: false,
+        hint: None,
         marks: false,
         names: names(sh),
         colors: colors(sh).0,
@@ -725,6 +739,7 @@ fn edit(req: Request) -> Line {
         transient,
         vi,
         suggest,
+        hint,
         marks,
         names,
         colors,
@@ -767,6 +782,7 @@ fn edit(req: Request) -> Line {
             h.highlight.colors = colors;
             h.highlight.on = highlight_on;
             h.suggest = suggest;
+            h.hint = hint;
             h.value = value;
             h.right.set(right.as_ref(), indent, transient);
             h.highlight.context.clear();

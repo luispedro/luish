@@ -132,6 +132,8 @@ pub struct ShellHelper {
     pub keys: Arc<Mutex<super::keys::State>>,
     /// Show autosuggestions (`setopt autosuggest`).
     pub suggest: bool,
+    /// A command to suggest before the history (see `Request::hint`).
+    pub hint: Option<String>,
     /// The line is a value (`vared`): its first word is completed as an
     /// argument, not a command.
     pub value: bool,
@@ -1785,10 +1787,20 @@ impl Hinter for ShellHelper {
 impl ShellHelper {
     /// The autosuggestion, as zsh-autosuggestions makes it (with
     /// `setopt autosuggest`): the rest of the newest history entry that
-    /// starts with the line, when the cursor is at its end.
+    /// starts with the line, when the cursor is at its end. A suggested
+    /// command (`hint`) comes first, and also on an empty line.
     fn suggestion(&self, line: &str, pos: usize, history: &dyn rustyline::history::History) -> Option<String> {
         use rustyline::history::SearchDirection;
-        if !self.suggest || pos != line.len() || line.trim().is_empty() {
+        if !self.suggest || pos != line.len() {
+            return None;
+        }
+        if let Some(h) = &self.hint
+            && h.len() > line.len()
+            && h.starts_with(line)
+        {
+            return Some(h[line.len()..].to_owned());
+        }
+        if line.trim().is_empty() {
             return None;
         }
         (0..history.len()).rev().find_map(|i| {

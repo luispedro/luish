@@ -550,14 +550,17 @@ impl Shell {
     /// Warns once if the current job is stopped or, with
     /// `jobs.check_running` and job control (as zsh's `checkrunningjobs`),
     /// if a job is running (before `exit` or at end of input), unless
-    /// `disown -h` marked it, as exiting leaves it alone. Returns true
-    /// if the shell should not exit yet.
+    /// `disown -h` marked it, as exiting leaves it alone. Lists the jobs
+    /// (as `jobs` does), and suggests a command for the next line: `fg`
+    /// for a stopped job, `disown -r` (which keeps them running after the
+    /// shell exits) for running ones. Returns true if the shell should not
+    /// exit yet.
     pub fn exit_jobs_warning(&mut self) -> bool {
         if self.job_warning != 0 {
             return false;
         }
-        let msg: &[u8] = match self.jobs.order().first() {
-            Some(&i) if self.jobs.get(i).state == JobState::Stopped => b"You have stopped jobs.\n",
+        let (mut out, next) = match self.jobs.order().first() {
+            Some(&i) if self.jobs.get(i).state == JobState::Stopped => (String::from("You have stopped jobs:\n"), "fg"),
             Some(_) if self.jobctl() && self.opt(crate::options::Opt::CheckRunningJobs) => {
                 self.reap_jobs();
                 let jobs = &self.jobs;
@@ -565,11 +568,16 @@ impl Shell {
                 if !jobs.order().iter().any(running) {
                     return false;
                 }
-                b"You have running jobs.\n"
+                (String::from("You have running jobs:\n"), "disown -r")
             }
             _ => return false,
         };
-        sys::write_all(2, msg);
+        self.reap_jobs();
+        for i in self.jobs.order().to_vec() {
+            out.push_str(&self.show_job(i, ShowMode::Normal));
+        }
+        sys::write_all(2, out.as_bytes());
+        crate::interactive::suggest_next(next.into());
         self.job_warning = 2;
         true
     }

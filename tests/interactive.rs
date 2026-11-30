@@ -536,7 +536,11 @@ fn stopped_pipeline_and_exit_warning() {
         &jobs,
         "[1] + Stopped                    sleep 30 | cat\n[2] - Running                    sleep 31\n",
     );
-    assert_has(&sh.run("exit"), "You have stopped jobs.\n");
+    // The warning lists the jobs, as `jobs` does.
+    assert_has(
+        &sh.run("exit"),
+        "You have stopped jobs:\n[1] + Stopped                    sleep 30 | cat\n[2] - Running                    sleep 31\n",
+    );
     // `wait` reports the signal, and the job is reported before the next
     // prompt.
     assert_has(
@@ -544,7 +548,7 @@ fn stopped_pipeline_and_exit_warning() {
         "Terminated\nst=143\n[2] - Terminated                 sleep 31\n$ ",
     );
     // As in dash, a second `exit` right after the warning exits.
-    assert_has(&sh.run("exit"), "You have stopped jobs.\n");
+    assert_has(&sh.run("exit"), "You have stopped jobs:\n");
     sh.send("exit\n");
     assert_eq!(sh.exit_status(), 0);
 }
@@ -557,9 +561,12 @@ fn running_jobs_exit_warning() {
     // As in zsh (`checkrunningjobs`), Ctrl-D and `exit` warn about a
     // running job, as about a stopped one.
     sh.send("\x04");
-    assert_has(&sh.expect("\n$ "), "You have running jobs.\n");
+    assert_has(
+        &sh.expect("\n$ "),
+        "You have running jobs:\n[1] + Running                    sleep 30\n",
+    );
     sh.run("true");
-    assert_has(&sh.run("exit"), "You have running jobs.\n");
+    assert_has(&sh.run("exit"), "You have running jobs:\n");
     // A finished job doesn't count.
     sh.run("kill %1; wait %1");
     sh.send("exit 4\n");
@@ -576,10 +583,50 @@ fn running_jobs_exit_warning() {
     sh.expect("$ ");
     let pid = echoed_pid(&sh.run("sleep 30 & echo pid=$!"));
     // A second `exit` in a row exits, and the job gets SIGHUP.
-    assert_has(&sh.run("exit"), "You have running jobs.\n");
+    assert_has(&sh.run("exit"), "You have running jobs:\n");
     sh.send("exit 3\n");
     assert_eq!(sh.exit_status(), 3);
     wait_gone(pid);
+}
+
+#[test]
+fn exit_warning_suggests_command() {
+    let mut sh = Pty::spawn_term("exitsuggest", "vt100");
+    sh.expect("$ ");
+    sh.send("setopt autosuggest\n");
+    sh.expect("\x1b[?2004h");
+    sh.send("sleep 30 &\n");
+    sh.expect("\x1b[?2004h");
+    // After the warning about running jobs, the empty line suggests
+    // `disown -r`, which Right accepts.
+    sh.send("exit\n");
+    sh.expect("You have running jobs:\n");
+    sh.expect("\x1b[90mdisown -r\x1b[0m");
+    sh.send("\x1b[C\n");
+    sh.expect("\x1b[?2004h");
+    // The job is gone, so `exit` doesn't warn.
+    sh.send("exit 7\n");
+    assert_eq!(sh.exit_status(), 7);
+    // A stopped job: `fg`, also from the start of the line.
+    let mut sh = Pty::spawn_term("exitsuggest2", "vt100");
+    sh.expect("$ ");
+    sh.send("setopt autosuggest\n");
+    sh.expect("\x1b[?2004h");
+    sh.send("sleep 30\n");
+    sh.wait_for_procs(&["sleep"]);
+    sh.send("\x1a");
+    sh.expect("\x1b[?2004h");
+    sh.send("exit\n");
+    sh.expect("You have stopped jobs:\n");
+    sh.expect("\x1b[90mfg\x1b[0m");
+    sh.send("f");
+    sh.expect("\x1b[90mg\x1b[0m");
+    sh.send("\x15");
+    // Only on the line after the warning.
+    sh.send("\n");
+    sh.expect("\x1b[?2004h");
+    sh.send("kill -KILL %1; wait %1; exit 0\n");
+    assert_eq!(sh.exit_status(), 0);
 }
 
 #[test]
@@ -606,7 +653,7 @@ fn hup_jobs_on_exit() {
     let stopped = echoed_pid(&sh.expect("\n$ "));
     // As in zsh (its `HUP` option), the running and stopped jobs get
     // SIGHUP when the shell exits, but not one marked by `disown -h`.
-    assert_has(&sh.run("exit"), "You have stopped jobs.\n");
+    assert_has(&sh.run("exit"), "You have stopped jobs:\n");
     sh.send("exit\n");
     assert_eq!(sh.exit_status(), 0);
     wait_gone(running);

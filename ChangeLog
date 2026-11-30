@@ -1,4 +1,6 @@
 Unreleased
+    * exit with jobs lists them, and with autosuggest suggests fg (stopped)
+      or disown -r (running) at the next line
     * TERM=dumb: Ctrl-C ends the line being read, also at the PS2 prompt
     * History keeps commands with syntax errors, and the lines entered
       before Ctrl-C at the PS2 prompt, as in zsh

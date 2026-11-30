@@ -509,7 +509,8 @@ fn encode_request(e: &mut Enc, req: &Request, history: Option<&Changes>, command
         .bool(req.vi)
         .bool(req.suggest)
         .bool(req.marks)
-        .bool(req.highlight_on);
+        .bool(req.highlight_on)
+        .opt_str(req.hint.as_deref());
     encode_names(e, &req.names);
     let roles: Vec<_> = req.colors.roles().collect();
     e.list(&roles, |e, (name, style)| {
@@ -548,6 +549,7 @@ fn decode_request(d: &mut Dec) -> Option<Request> {
     };
     let indent = d.usize()?;
     let (transient, vi, suggest, marks, highlight_on) = (d.bool()?, d.bool()?, d.bool()?, d.bool()?, d.bool()?);
+    let hint = d.opt_string()?;
     let names = decode_names(d)?;
     let roles: HashMap<String, Style> = d.list(|d| Some((d.string()?, decode_style(d)?)))?.into_iter().collect();
     let colors = Rc::new(Colors::new(|n| roles.get(n).cloned().unwrap_or_default()));
@@ -567,6 +569,7 @@ fn decode_request(d: &mut Dec) -> Option<Request> {
         transient,
         vi,
         suggest,
+        hint,
         marks,
         names,
         colors,
@@ -732,6 +735,7 @@ mod tests {
             transient: true,
             vi: false,
             suggest: true,
+            hint: Some("disown -r".into()),
             marks: false,
             names,
             colors: Rc::new(Colors::new(|n| r.get(n))),
@@ -755,6 +759,7 @@ mod tests {
         assert_eq!(got.pending, req.pending);
         assert_eq!(got.right.unwrap().text, b"[r]");
         assert!(got.transient && got.suggest && !got.vi);
+        assert_eq!(got.hint.as_deref(), Some("disown -r"));
         assert_eq!(got.names.aliases.get(b"ll").unwrap().value, b"ls -l");
         assert_eq!(got.names.aliases.sorted_suffixes().len(), 1);
         assert_eq!(got.names.vars.get(&b"PATH"[..]), Some(&VarKind::Exported));

@@ -45,7 +45,8 @@ luish's own options, all off by default except `jobs.check_running` and
 
 `jobs.check_running` (`checkrunningjobs`)
 : With job control, `exit` and end of input (Ctrl-D) warn about running
-  jobs (`You have running jobs.`), as they do about a stopped one, and
+  jobs (`You have running jobs:`, with the list of jobs), as they do about
+  a stopped one, and
   don't exit; exiting again right away works, as zsh's `checkjobs` and
   `checkrunningjobs` do. It is on in interactive shells unless
   `luish -o` (or `+o`) sets it; `unsetopt jobs.check_running` (or
@@ -146,7 +147,9 @@ luish's own options, all off by default except `jobs.check_running` and
 : In an interactive shell, show the rest of the newest command in the
   history that starts with the line typed, in grey after the cursor, as
   zsh-autosuggestions does. Right, End, Ctrl-F or Ctrl-E accept it, and
-  Alt-F accepts its next word.
+  Alt-F accepts its next word. After `exit` warns about jobs, the next
+  line suggests a command even while empty: `fg` for a stopped job,
+  `disown -r` for running ones.
 
 `editor.no_highlight`
 : Don't colour the command line as it is typed (see `style`). The
