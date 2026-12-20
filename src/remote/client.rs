@@ -42,11 +42,17 @@ pub fn ssh(args: &[Vec<u8>]) -> ! {
         program,
         copy,
         escape,
+        login,
     } = Ssh::parse(args).unwrap_or_else(|e| fail(&e));
+    // A login shell, as `ssh HOST` starts.
+    let serve: &[&[u8]] = if login { &[b"--serve", b"-l"] } else { &[b"--serve"] };
     let image = program.is_none().then(Image::new);
     match &image {
-        Some(image) => cmd.push(image.script(copy)),
-        None => cmd.extend([program.unwrap_or_else(|| b"luish".to_vec()), b"--serve".to_vec()]),
+        Some(image) => cmd.push(image.script(copy, &serve.join(&b' '))),
+        None => {
+            cmd.push(program.unwrap_or_else(|| b"luish".to_vec()));
+            cmd.extend(serve.iter().map(|a| a.to_vec()));
+        }
     }
     connect(&cmd, image, escape)
 }
@@ -73,6 +79,8 @@ struct Ssh {
     copy: CopyMode,
     /// The escape character (`-o ssh.escape_char`), None for none.
     escape: Option<u8>,
+    /// Whether the server is a login shell (`-o ssh.no_login` for not).
+    login: bool,
 }
 
 /// An option given as `-o ssh.NAME`.
@@ -80,6 +88,7 @@ struct Ssh {
 enum SshOption {
     Copy(CopyMode),
     Escape(Option<u8>),
+    Login(bool),
 }
 
 impl Ssh {
@@ -92,7 +101,8 @@ impl Ssh {
     ///   `ssh -T`, as rsync's `--rsh`:
     ///   split into words at blanks, with quotes as in the shell;
     /// - `--copy-luish` and `-o ssh.no_auto_copy` (`CopyMode`);
-    /// - `-o ssh.escape_char=C` (`escape.rs`).
+    /// - `-o ssh.escape_char=C` (`escape.rs`);
+    /// - `-o ssh.no_login`: the server isn't a login shell.
     ///
     /// ssh's own `-e` (its escape character) would do nothing: ssh's input
     /// is a pipe, and the client has the escapes instead.
@@ -101,6 +111,7 @@ impl Ssh {
         let mut rsh = None;
         let mut copy = CopyMode::Auto;
         let mut escape = Some(b'~');
+        let mut login = true;
         let mut copy_luish = false;
         let mut rest = Vec::new();
         let mut args = args.iter();
@@ -137,6 +148,7 @@ impl Ssh {
                     Some(name) => match Self::option(name)? {
                         SshOption::Copy(c) => copy = c,
                         SshOption::Escape(e) => escape = e,
+                        SshOption::Login(l) => login = l,
                     },
                     None => rest.extend([b"-o".to_vec(), o]),
                 }
@@ -169,6 +181,7 @@ impl Ssh {
             program,
             copy,
             escape,
+            login,
         })
     }
 
@@ -187,6 +200,8 @@ impl Ssh {
         match (&norm[..], value) {
             (b"autocopy", None) => Ok(SshOption::Copy(CopyMode::Auto)),
             (b"noautocopy", None) => Ok(SshOption::Copy(CopyMode::Never)),
+            (b"login", None) => Ok(SshOption::Login(true)),
+            (b"nologin", None) => Ok(SshOption::Login(false)),
             // A printable character, or none (ssh also takes `^X`, which the
             // line editor would read as a key of its own).
             (b"escapechar", Some(b"none")) => Ok(SshOption::Escape(None)),
@@ -255,7 +270,8 @@ struct Image {
 /// The command `--ssh` runs on the server, in `sh -c '...'` for whatever
 /// the user's shell is: so on one line, with no `'`, no `!` (for csh) and
 /// no `\\` (for fish). It is `SCRIPT_START`, `SCRIPT_RUN` and `SCRIPT_COPY`
-/// (the parts as `CopyMode` says), then `SCRIPT_END`.
+/// (the parts as `CopyMode` says), then `SCRIPT_END`, SERVE being
+/// `--serve` and its options.
 ///
 /// It runs the copy (NAME) if it is there; else it writes `COPY` and `uname
 /// -sm`, and reads a count of bytes and that many bytes: the copy, which it
@@ -263,7 +279,7 @@ struct Image {
 /// doesn't), and removes copies more than 30 days old. With 0 bytes, or a
 /// copy that can't run, it runs the `luish` on its `PATH` instead.
 const SCRIPT_START: &str = "d=${XDG_CACHE_HOME:-$HOME/.cache}/luish/binaries; f=$d/NAME; ";
-const SCRIPT_RUN: &str = r#"if [ -x "$f" ]; then exec "$f" --serve; fi; "#;
+const SCRIPT_RUN: &str = r#"if [ -x "$f" ]; then exec "$f" SERVE; fi; "#;
 const SCRIPT_COPY: &str = concat!(
     r#"printf "\0luish-copy\0%s\n" "$(uname -sm)"; read n; "#,
     r#"case $n in [1-9]*) t=$f.$$; "#,
@@ -271,11 +287,11 @@ const SCRIPT_COPY: &str = concat!(
     r#"|| { rm -f "$t"; echo "luish: cannot copy luish to $f" >&2; exit 255; }; "#,
     r#"chmod +x "$t"; if "$t" --version >/dev/null; then "#,
     r#"find "$d" -name "luish-*" -mtime +30 -exec rm -f {} +; "#,
-    r#"mv -f "$t" "$f"; exec "$f" --serve; fi; "#,
+    r#"mv -f "$t" "$f"; exec "$f" SERVE; fi; "#,
     r#"rm -f "$t"; echo "luish: the copy of luish cannot run on this host" >&2;; "#,
     "esac; ",
 );
-const SCRIPT_END: &str = "exec luish --serve";
+const SCRIPT_END: &str = "exec luish SERVE";
 
 impl Image {
     fn new() -> Image {
@@ -288,14 +304,15 @@ impl Image {
         }
     }
 
-    fn script(&self, copy: CopyMode) -> Vec<u8> {
+    fn script(&self, copy: CopyMode, serve: &[u8]) -> Vec<u8> {
         let (run, fetch) = match copy {
             CopyMode::Auto => (SCRIPT_RUN, SCRIPT_COPY),
             CopyMode::Never => (SCRIPT_RUN, ""),
             CopyMode::Always => ("", SCRIPT_COPY),
         };
         let script = [SCRIPT_START, run, fetch, SCRIPT_END].concat();
-        format!("sh -c '{}'", script.replace("NAME", &self.name)).into_bytes()
+        let script = script.replace("NAME", &self.name);
+        format!("sh -c '{}'", script.replace("SERVE", &String::from_utf8_lossy(serve))).into_bytes()
     }
 
     /// Answers the script, which has written `uname -sm` (as `host`):
@@ -806,6 +823,9 @@ mod tests {
         assert_eq!(s.copy, CopyMode::Always);
         assert_eq!(s.cmd, words(&["ssh", "-T", "h"]));
         assert_eq!(s.escape, Some(b'~'));
+        assert!(s.login);
+        assert!(!parse(&["-o", "ssh.no_login", "h"]).unwrap().login);
+        assert!(parse(&["-ossh.NoLogin", "-o", "ssh.login", "h"]).unwrap().login);
         assert_eq!(parse(&["-o", "ssh.escape_char=%", "h"]).unwrap().escape, Some(b'%'));
         assert_eq!(parse(&["-ossh.EscapeChar=none", "h"]).unwrap().escape, None);
         for bad in [
@@ -819,6 +839,7 @@ mod tests {
             &["-o", "ssh.escape_char=^]", "h"],
             &["-o", "ssh.escape_char= ", "h"],
             &["-o", "ssh.no_auto_copy=1", "h"],
+            &["-o", "ssh.login=no", "h"],
             &["--luish-path=", "h"],
             &["--copy-luish", "--luish-path=l", "h"],
         ] {

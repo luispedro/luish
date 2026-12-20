@@ -2750,14 +2750,15 @@ fn remote_escapes() {
 fn remote_escape_suspend() {
     // `~^Z` suspends the client (in a shell with job control), at the
     // prompt and while a command runs; another escape character, given
-    // with `-o ssh.escape_char`.
+    // with `-o ssh.escape_char`. Not a login shell (`-o ssh.no_login`), which
+    // would read this host's /etc/profile, and its PS1.
     let mut sh = Pty::spawn_term("remote-escape-suspend", "vt100");
     sh.expect("$ ");
     let luish = env!("CARGO_BIN_EXE_luish");
     let ssh = sh.path("ssh");
     write_script(&ssh, "#!/bin/sh\nshift\nexec /bin/sh -c \"$*\"\n");
     sh.send(&format!(
-        "PS1='r> ' {luish} --ssh -e {} -o ssh.escape_char=% --luish-path={luish} host\n",
+        "PS1='r> ' {luish} --ssh -e {} -o ssh.escape_char=% -o ssh.no_login --luish-path={luish} host\n",
         ssh.display()
     ));
     sh.expect("r> ");
@@ -2926,10 +2927,11 @@ fn remote_environment() {
 fn remote_ssh() {
     // `--ssh` with a stand-in for ssh, which runs the command as ssh does
     // (with the user's shell), and luish only where `--luish-path` says;
-    // `-e` replaces `ssh -T`.
+    // `-e` replaces `ssh -T`. The server is a login shell, as with ssh.
     let dir = Pty::new_dir("remote-ssh");
-    std::fs::create_dir_all(dir.join(".config/luish")).unwrap();
+    std::fs::create_dir_all(dir.join(".config/luish/login.d")).unwrap();
     std::fs::write(dir.join(".config/luish/luishrc"), "").unwrap();
+    std::fs::write(dir.join(".config/luish/login.d/a.lsh"), "LOGIN=yes\n").unwrap();
     std::fs::create_dir(dir.join("bin")).unwrap();
     let ssh = dir.join("bin/ssh");
     write_script(
@@ -2953,9 +2955,9 @@ fn remote_ssh() {
     ];
     let mut sh = Pty::spawn_args(dir, "dumb", true, Some(&path), &["LUISH_BACKGROUND=dark"], &args);
     sh.expect("$ ");
-    assert_has(&sh.run("echo x-$((6 * 7))"), "x-42\n");
+    assert_has(&sh.run("echo x-$((6 * 7)) ${LOGIN-no}"), "x-42 yes\n");
     let sent = std::fs::read_to_string(sh.path("ssh-args")).unwrap();
-    assert_eq!(sent, "a b\n-p\n2222\nmyhost\n~/server\n--serve\n");
+    assert_eq!(sent, "a b\n-p\n2222\nmyhost\n~/server\n--serve\n-l\n");
     sh.send("exit 4\n");
     assert_eq!(sh.exit_status(), 4);
 }
@@ -2965,10 +2967,12 @@ fn remote_ssh_copy() {
     // Without `--luish-path`, `--ssh` copies this luish to the server's
     // cache the first time (removing old copies) and runs the copy after
     // that; on another system it runs the server's own luish. `--copy-luish`
-    // copies it again, and `-o ssh.no_auto_copy` never does.
+    // copies it again, and `-o ssh.no_auto_copy` never does. Each is a login
+    // shell, unless `-o ssh.no_login`.
     let dir = Pty::new_dir("remote-ssh-copy");
-    std::fs::create_dir_all(dir.join(".config/luish")).unwrap();
+    std::fs::create_dir_all(dir.join(".config/luish/login.d")).unwrap();
     std::fs::write(dir.join(".config/luish/luishrc"), "").unwrap();
+    std::fs::write(dir.join(".config/luish/login.d/a.lsh"), "LOGIN=yes\n").unwrap();
     std::fs::create_dir(dir.join("bin")).unwrap();
     let script = |name: &str, text: &str| write_script(&dir.join("bin").join(name), text);
     script("ssh", "#!/bin/sh\nshift 2\nexec /bin/sh -c \"$*\"\n");
@@ -3005,6 +3009,7 @@ fn remote_ssh_copy() {
     assert_eq!(names.len(), 1, "{names:?}");
     assert!(names[0].starts_with(concat!("luish-", env!("CARGO_PKG_VERSION"), "-")));
     assert_has(&exe, &format!("{}\n", cache.join(&names[0]).display()));
+    assert_has(&sh.run("echo login-${LOGIN-no}"), "login-yes\n");
     sh.send("exit 3\n");
     assert_eq!(sh.exit_status(), 3);
 
@@ -3012,9 +3017,16 @@ fn remote_ssh_copy() {
     let before = sh.expect("$ ");
     assert!(!before.contains("copying"), "copied again: {before:?}");
     assert_has(&sh.run("readlink /proc/$$/exe"), &names[0]);
+    assert_has(&sh.run("echo login-${LOGIN-no}"), "login-yes\n");
     sh.send("exit 4\n");
     assert_eq!(sh.exit_status(), 4);
     assert_eq!(copies(), names);
+
+    let mut sh = spawn_with(false, &["-o", "ssh.no_login"]);
+    sh.expect("$ ");
+    assert_has(&sh.run("echo login-${LOGIN-no}"), "login-no\n");
+    sh.send("exit 0\n");
+    assert_eq!(sh.exit_status(), 0);
 
     let mut sh = spawn_with(false, &["-o", "ssh.no_auto_copy"]);
     assert!(!sh.expect("$ ").contains("copying"));
@@ -3050,6 +3062,7 @@ fn remote_ssh_copy() {
     let exe = sh.run("readlink /proc/$$/exe");
     assert_has(&exe, &format!("{}\n", real.display()));
     assert!(!cache.exists());
+    assert_has(&sh.run("echo login-${LOGIN-no}"), "login-yes\n");
     sh.send("exit 5\n");
     assert_eq!(sh.exit_status(), 5);
 }

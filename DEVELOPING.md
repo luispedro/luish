@@ -1802,7 +1802,9 @@ Started as a walking skeleton (`PLAN.md`, SSH client/server mode). `luish --remo
 stdin and stdout; CMD starts `luish --serve` (the server), usually through `ssh -T` (`--ssh HOST`). luish's own
 options among ssh's (`client::Ssh::parse`): `--luish-path=PROGRAM` replaces `luish`, `-e`/`--rsh`/`--ssh-command=COMMAND`
 replaces `ssh -T` (split into words as rsync does, with quotes), `--copy-luish` and `-o ssh.no_auto_copy`
-(`CopyMode`), and `-o ssh.escape_char=C`. ssh's own options never start with `--`, its `-o` names have no `.`, and its
+(`CopyMode`), `-o ssh.escape_char=C`, and `-o ssh.no_login`. The server is `luish --serve -l`, a login shell as
+`ssh HOST` starts (so that what `/etc/profile` and `~/.profile` set up, such as an HPC cluster's Lmod, is there), unless
+`-o ssh.no_login`; `--remote` runs CMD as it is. ssh's own options never start with `--`, its `-o` names have no `.`, and its
 `-e` would do nothing (its input is a pipe). Both are
 dispatched in `main::run` before `Shell::new`, so they cost other invocations one comparison.
 
@@ -1907,12 +1909,12 @@ dispatched in `main::run` before `Shell::new`, so they cost other invocations on
   command runs, keys typed ahead, lines sent together, keys typed between a command's output and the prompt, `exec`
   and the exit status) and `remote_editing` (Tab and the menu, the history and `fc`, highlighting of the server's
   commands and files), both over `luish --remote luish --serve`; `remote_environment` (the forwarded variables, with
-  the server under `env -i`); `remote_ssh` (`--ssh`, `-e` and `--luish-path`, with a stand-in `ssh`); `remote_ssh_copy`
-  (the copy, made once and reused, old copies removed, `-o ssh.no_auto_copy` with and without a copy, `--copy-luish`
+  the server under `env -i`); `remote_ssh` (`--ssh`, `-e` and `--luish-path`, with a stand-in `ssh`, and a login shell); `remote_ssh_copy`
+  (the copy, made once and reused, login shells and `-o ssh.no_login`, old copies removed, `-o ssh.no_auto_copy` with and without a copy, `--copy-luish`
   replacing a damaged copy, and another system's `uname` falling back to `luish` on `PATH`); `remote_escapes` (`~?`,
   `~~`, `~` with another key and `~.` in the editor; while `cat` runs; as a line with `TERM=dumb`; `~.` while a
   command runs); `remote_escape_suspend` (`~^Z` at the prompt and while `cat` runs, from a shell with job control,
-  with `-o ssh.escape_char`); and `remote_chaos` (commands, a large output, keys typed ahead, lines ended with `\r` sent together, Tab and lookups, at chaos level 1), all in
+  with `-o ssh.escape_char` and `-o ssh.no_login`); and `remote_chaos` (commands, a large output, keys typed ahead, lines ended with `\r` sent together, Tab and lookups, at chaos level 1), all in
   `tests/interactive.rs`. `wait_for_remote_procs` finds jobs on the server's pty. Unit tests: frames, `MAGIC`,
   `forward` and `Enc`/`Dec` in `remote/mod.rs`, the order, delays and drops in `remote/chaos.rs`, a request and a Tab
   reply round trip and the keys typed ahead in `interactive/remote.rs`, `history::tests::copy`, `--ssh`'s options and `--rsh`'s

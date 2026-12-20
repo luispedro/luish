@@ -1,4 +1,6 @@
 Unreleased
+    * luish --ssh starts a login shell, as ssh does (-o ssh.no_login for
+      the earlier behaviour)
     * exit with jobs lists them, and with autosuggest suggests fg (stopped)
       or disown -r (running) at the next line
     * TERM=dumb: Ctrl-C ends the line being read, also at the PS2 prompt

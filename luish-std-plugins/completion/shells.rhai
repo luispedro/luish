@@ -129,6 +129,7 @@ fn luish_ssh() {
             "--luish-path": "none",
             "-o": specs::ssh_options() + [
                 #{value: "ssh.no_auto_copy", desc: "never copy luish to HOST"},
+                #{value: "ssh.no_login", desc: "not a login shell on HOST"},
                 #{value: "ssh.escape_char=", suffix: "", desc: "the escape character (~), or none"},
             ],
         },

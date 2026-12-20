@@ -88,14 +88,22 @@ does nothing here: ssh never sees your keys, only luish's messages.
 
 ## The shell on HOST
 
-`luish --ssh` starts an interactive shell on HOST, but not a login shell (plain
-`ssh HOST` starts a login shell). So it reads `config.toml`, `rc.d`, `$ENV`
-and `luishrc` on HOST, but not `login.d`, `/etc/profile` or `~/.profile`.
-Settings that only a login shell makes, such as a `PATH` set in `~/.profile`,
-are missing: set them in `config.toml` instead (its `[env]` and `[path]`
-tables apply to every interactive shell, see
-[](usage.md#settings-in-configtoml)), or start a login shell with `--remote`
-(see [below](#other-transports)).
+`luish --ssh` starts an interactive login shell on HOST, as plain `ssh HOST`
+does. So it reads `config.toml` and `rc.d` on HOST, then `login.d`, or else
+`/etc/profile` and `~/.profile` (see [](usage.md#cached-startup-files)), then
+`$ENV` and `luishrc`, and has what they set up, such as a `PATH` set in
+`~/.profile` or the `module` command of an HPC cluster's `/etc/profile.d`.
+It doesn't read the startup files of HOST's login shell, such as bash's
+`~/.bash_profile`: move what luish needs from them to `~/.profile`, or to
+`config.toml` (its `[env]` and `[path]` tables apply to every interactive
+shell, see [](usage.md#settings-in-configtoml)).
+
+`-o ssh.no_login` starts a shell that isn't a login shell, which reads only
+`config.toml`, `rc.d`, `$ENV` and `luishrc`:
+
+```sh
+luish --ssh -o ssh.no_login myserver
+```
 
 The variables that describe your terminal (`TERM`, `COLORTERM`, `TERM_PROGRAM`
 and `TERM_PROGRAM_VERSION`) are passed to HOST, replacing its own (as ssh does
@@ -232,7 +240,7 @@ day from `~/.bashrc`) is shown on standard error. luish's own messages are:
 | `the connection to the server was lost` | ssh exited, or the network went away |
 | `the connection to the server was closed` | You typed `~.` |
 | `--copy-luish and --luish-path can't be used together` | `--luish-path` names the luish to run, so nothing is copied |
-| `--ssh: unknown option ssh.NAME` | Only `-o ssh.no_auto_copy` (and `-o ssh.auto_copy`) and `-o ssh.escape_char` are luish's |
+| `--ssh: unknown option ssh.NAME` | Only `-o ssh.no_auto_copy` (and `-o ssh.auto_copy`), `-o ssh.no_login` (and `-o ssh.login`) and `-o ssh.escape_char` are luish's |
 | `--ssh: ssh.escape_char must be a printable character or none` | `-o ssh.escape_char` takes one character, such as `%`, not ssh's `^]` |
 | `--remote: standard input and output must be a terminal` | `luish --ssh` is for interactive use; for scripts, use `ssh HOST luish -c '...'` |
 
