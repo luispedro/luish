@@ -224,14 +224,40 @@ impl Shell {
 ///
 /// `preg` must have been compiled by `regcomp`.
 unsafe fn re_nsub(preg: *const libc::regex_t) -> usize {
-    // glibc's `re_pattern_buffer` has six word-sized fields before it, and
-    // musl's `regex_t` starts with it.
+    #[cfg(not(any(target_env = "gnu", target_env = "musl")))]
+    compile_error!("re_nsub layout is only verified for glibc and musl");
+
+    // Prefix of glibc's `struct re_pattern_buffer` up to `re_nsub` (<regex.h>).
     #[cfg(target_env = "gnu")]
-    const OFFSET: usize = 6 * size_of::<usize>();
+    #[repr(C)]
+    struct RegexPrefix {
+        _buffer: *mut libc::c_void,
+        _allocated: libc::size_t,
+        _used: libc::size_t,
+        _syntax: libc::c_ulong,
+        _fastmap: *mut libc::c_char,
+        _translate: *mut libc::c_char,
+        re_nsub: libc::size_t,
+    }
+
+    // Prefix of musl's `regex_t` (`re_nsub` is the first field in <regex.h>).
     #[cfg(target_env = "musl")]
-    const OFFSET: usize = 0;
-    // SAFETY: `re_nsub` is a `size_t` at `OFFSET`, aligned as `regex_t` is.
-    unsafe { preg.cast::<u8>().add(OFFSET).cast::<usize>().read() }
+    #[repr(C)]
+    struct RegexPrefix {
+        re_nsub: libc::size_t,
+    }
+
+    const OFFSET: usize = std::mem::offset_of!(RegexPrefix, re_nsub);
+    const {
+        assert!(size_of::<RegexPrefix>() <= size_of::<libc::regex_t>());
+        assert!(align_of::<RegexPrefix>() <= align_of::<libc::regex_t>());
+        assert!(OFFSET + size_of::<libc::size_t>() <= size_of::<libc::regex_t>());
+        assert!(OFFSET.is_multiple_of(align_of::<libc::size_t>()));
+    }
+
+    // SAFETY: `RegexPrefix` matches the C header prefix of `libc::regex_t` on
+    // glibc/musl and its size/alignment are checked against `libc::regex_t` above.
+    unsafe { (*preg.cast::<RegexPrefix>()).re_nsub }
 }
 
 #[cfg(test)]
@@ -255,5 +281,6 @@ mod tests {
         assert_eq!(nsub("abc"), 0);
         assert_eq!(nsub("a(b)"), 1);
         assert_eq!(nsub("((a)|[(])(b)?\\(c"), 3);
+        assert_eq!(nsub("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)"), 12);
     }
 }
