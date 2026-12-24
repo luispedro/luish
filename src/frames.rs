@@ -214,7 +214,9 @@ impl Shell {
             Some(i) => i,
             None => {
                 let text = match &key {
-                    Some(path) => std::fs::read(crate::interactive::to_path(path)).ok(),
+                    Some(path) => crate::sys::stat(path)
+                        .filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG && st.st_size <= 4 << 20)
+                        .and_then(|_| std::fs::read(crate::interactive::to_path(path)).ok()),
                     None => self.command_arg.and_then(|i| {
                         let cmdline = std::fs::read("/proc/self/cmdline").ok()?;
                         Some(cmdline.split(|&c| c == 0).nth(i)?.to_vec())

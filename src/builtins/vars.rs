@@ -110,20 +110,12 @@ fn bad_name(sh: &Shell, cmd: &[u8], name: &[u8]) -> Flow {
 
 fn set_attr(sh: &mut Shell, argv: &[Vec<u8>], export: bool) -> ExecResult {
     let cmd = &argv[0];
-    let mut args = &argv[1..];
-    let mut print = false;
-    while let Some(a) = args.first() {
-        match a.as_slice() {
-            b"-p" => print = true,
-            b"--" => {
-                args = &args[1..];
-                break;
-            }
-            _ => break,
-        }
-        args = &args[1..];
-    }
-    if args.is_empty() {
+    let (opts, args) = match super::options(sh, argv, b"p") {
+        Ok(r) => r,
+        Err(s) => return Err(Flow::Error(s)),
+    };
+    let print = opts.contains(&b'p');
+    if print || args.is_empty() {
         let prefix: &[u8] = if export { b"export " } else { b"readonly " };
         let mut out = Vec::new();
         for (name, var) in sh.vars.sorted() {
@@ -137,7 +129,6 @@ fn set_attr(sh: &mut Shell, argv: &[Vec<u8>], export: bool) -> ExecResult {
                 out.push(b'\n');
             }
         }
-        let _ = print;
         return Ok(sh.out_status(&out));
     }
     for a in args {
@@ -167,20 +158,11 @@ pub fn readonly(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
 }
 
 pub fn unset(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
-    let mut functions = false;
-    let mut args = &argv[1..];
-    while let Some(a) = args.first() {
-        match a.as_slice() {
-            b"-f" => functions = true,
-            b"-v" => functions = false,
-            b"--" => {
-                args = &args[1..];
-                break;
-            }
-            _ => break,
-        }
-        args = &args[1..];
-    }
+    let (opts, args) = match super::options(sh, argv, b"fv") {
+        Ok(r) => r,
+        Err(s) => return Err(Flow::Error(s)),
+    };
+    let functions = opts.last() == Some(&b'f');
     for name in args {
         if functions {
             sh.functions.remove(name);
@@ -222,11 +204,11 @@ pub fn unset(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
 /// `unset 'name[index]'`: empties the element, if there is one, or
 /// removes the key of an associative array.
 fn unset_element(sh: &mut Shell, cmd: &[u8], name: &[u8], index: &[u8]) -> Result<(), Flow> {
+    if sh.vars.var(name).is_some_and(|v| v.readonly) {
+        sh.berr(cmd, format!("{}: is read only", String::from_utf8_lossy(name)));
+        return Err(Flow::Error(2));
+    }
     if sh.vars.is_assoc(name) {
-        if sh.vars.var(name).is_some_and(|v| v.readonly) {
-            sh.berr(cmd, format!("{}: is read only", String::from_utf8_lossy(name)));
-            return Err(Flow::Error(2));
-        }
         if let Some(Value::Assoc(h)) = sh.vars.get_value_mut(name) {
             h.remove(index);
         }

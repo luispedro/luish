@@ -315,7 +315,7 @@ pub fn poll_readable(fd: i32, ms: i32) -> Result<bool, i32> {
     // SAFETY: one valid `pollfd`.
     match unsafe { libc::poll(&mut p, 1, ms) } {
         n if n < 0 => Err(errno()),
-        n => Ok(n > 0),
+        n => Ok(n > 0 && p.revents & libc::POLLNVAL == 0),
     }
 }
 

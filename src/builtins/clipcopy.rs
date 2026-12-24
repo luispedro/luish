@@ -1,8 +1,12 @@
 //! `clipcopy`: puts its input on the system clipboard through the terminal
 //! (OSC 52), which works over ssh and in tmux, without xclip or wl-copy.
 
-use crate::shell::{ExecResult, Shell};
+use crate::shell::{ExecResult, Flow, Shell};
+use crate::signals;
 use crate::sys;
+
+/// Maximum input copied through OSC 52 (64 MiB).
+const MAX_CLIP: usize = 64 << 20;
 
 pub fn clipcopy(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
     let args = match super::options(sh, argv, b"") {
@@ -28,20 +32,28 @@ pub fn clipcopy(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
         },
         _ => (0, &b"standard input"[..]),
     };
-    let text = read_all(fd);
+    let text = read_all(sh, fd);
     if fd != 0 {
         sys::close(fd);
     }
     let text = match text {
-        Ok(t) => t,
-        Err(e) => {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => {
             sys::close(tty);
             return Ok(fail(sh, argv, "cannot read", name, e));
+        }
+        Err(flow) => {
+            sys::close(tty);
+            return Err(flow);
         }
     };
     let ok = sys::write_all(tty, &sequence(&text));
     sys::close(tty);
-    Ok(if ok { 0 } else { 1 })
+    if !ok {
+        sh.berr(&argv[0], "cannot write /dev/tty");
+        return Ok(1);
+    }
+    Ok(0)
 }
 
 fn fail(sh: &Shell, argv: &[Vec<u8>], what: &str, name: &[u8], e: i32) -> i32 {
@@ -50,14 +62,25 @@ fn fail(sh: &Shell, argv: &[Vec<u8>], what: &str, name: &[u8], e: i32) -> i32 {
     1
 }
 
-/// Everything up to the end of `fd`.
-fn read_all(fd: i32) -> Result<Vec<u8>, i32> {
+/// Everything up to the end of `fd`, bounded by [`MAX_CLIP`] and
+/// interruptible by signals.
+fn read_all(sh: &mut Shell, fd: i32) -> Result<Result<Vec<u8>, i32>, Flow> {
     let mut text = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
-        match sys::read(fd, &mut buf, false)? {
-            0 => return Ok(text),
-            n => text.extend_from_slice(&buf[..n]),
+        if signals::any_pending() {
+            sh.run_pending_traps()?;
+        }
+        match sys::read(fd, &mut buf, true) {
+            Ok(0) => return Ok(Ok(text)),
+            Ok(n) => {
+                if text.len().saturating_add(n) > MAX_CLIP {
+                    return Ok(Err(libc::EFBIG));
+                }
+                text.extend_from_slice(&buf[..n]);
+            }
+            Err(libc::EINTR) => {}
+            Err(e) => return Ok(Err(e)),
         }
     }
 }

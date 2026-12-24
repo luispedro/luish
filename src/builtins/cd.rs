@@ -49,6 +49,7 @@ pub fn cd(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
     // With `auto_pushd`, `+n` and `-n` take an entry out of the directory
     // stack, as in zsh (without `POSIX_CD`).
     let mut taken = None;
+    let mut stay = false;
     let dir = match args.first() {
         None => match sh.get_var(b"HOME") {
             Some(h) if !h.is_empty() => h,
@@ -60,7 +61,10 @@ pub fn cd(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
         }
         Some(d) if auto_pushd && let Some(n) = super::dirstack::entry(sh, &argv[0], d) => match n {
             None => return Ok(1),
-            Some(0) => super::dirstack::current(sh),
+            Some(0) => {
+                stay = true;
+                super::dirstack::current(sh)
+            }
             Some(n) => {
                 taken = Some(n - 1);
                 sh.dirstack.remove(n - 1)
@@ -70,7 +74,7 @@ pub fn cd(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
     };
     match change_dir(sh, &argv[0], dir.clone(), physical, check, print)? {
         Some((old, status)) => {
-            if auto_pushd && !old.is_empty() {
+            if auto_pushd && !stay && !old.is_empty() {
                 sh.dirstack.insert(0, old.clone());
             }
             ignore_dups(sh);
@@ -196,7 +200,11 @@ pub fn change_dir(
 }
 
 pub fn pwd(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
-    let physical = argv[1..].iter().any(|a| a == b"-P");
+    let (opts, _) = match super::options(sh, argv, b"LP") {
+        Ok(r) => r,
+        Err(s) => return Ok(s),
+    };
+    let physical = opts.last() == Some(&b'P');
     let dir = if physical {
         sys::getcwd()
     } else {

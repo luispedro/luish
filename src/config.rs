@@ -695,6 +695,9 @@ fn set(sh: &mut Shell, name: &str, value: &Value<'_>) -> Result<(), String> {
     let want = |what: &str| Err(format!("{name}: expected {what}, found {}", value.as_ref().type_str()));
     match (Options::find(name.as_bytes()), value.as_ref()) {
         (None, _) => Err(format!("no such option: {name}")),
+        (Some(Setting::Flag(Opt::Interactive | Opt::Stdin, _)), ValueInner::Boolean(_)) => {
+            Err(format!("cannot change option: {name}"))
+        }
         (Some(Setting::Flag(o, sense)), ValueInner::Boolean(on)) => {
             sh.set_option(o, *on == sense);
             Ok(())

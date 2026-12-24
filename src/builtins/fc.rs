@@ -152,6 +152,7 @@ pub fn fc(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
     }
     let mut subst = None;
     if !list
+        && editor.is_none()
         && let Some(a) = args.first()
         && let Some(eq) = a.iter().position(|&c| c == b'=')
     {
@@ -161,7 +162,7 @@ pub fn fc(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
     let (first, last): (&[u8], &[u8]) = match args {
         [] => (if list { b"-16" } else { b"-1" }, b"-1"),
         [f] => (f, if list { b"-1" } else { f }),
-        [f, l] => (f, l),
+        [f, l] if list || editor.is_some() => (f, l),
         _ => return fail("too many args"),
     };
     let selected = match interactive::with_history(|h| select(h, first, last, reverse)) {

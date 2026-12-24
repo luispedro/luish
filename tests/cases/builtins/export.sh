@@ -5,3 +5,6 @@ readonly R=ro; echo $R
 unset -v B; echo "[$B]"
 export -p | grep -c 'export A='
 readonly -p | grep -c R
+(export -z) 2>/dev/null; echo "expz=$?"
+(export -p NOT_EXPORTED >/dev/null; sh -c 'echo "ne=[$NOT_EXPORTED]"')
+(unset -f -z) 2>/dev/null; echo "unsetz=$?"
