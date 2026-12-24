@@ -899,12 +899,35 @@ pub fn links(sh: &Shell) -> bool {
     sh.interactive && !sh.opt(Opt::NoTermIntegration) && can_ask(sh)
 }
 
+/// Appends `text` to `out`, replacing C0 (`0x00..=0x1f`, `0x7f`) and C1
+/// (`\u{0080}..=\u{009f}` and raw `0x80..=0x9f`) control sequences with `?`
+/// so filenames cannot inject terminal escape sequences.
+fn push_sanitized(out: &mut Vec<u8>, text: &[u8]) {
+    for chunk in text.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if c.is_control() {
+                out.push(b'?');
+            } else {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+        for &b in chunk.invalid() {
+            if b < 0x20 || (0x7f..=0x9f).contains(&b) {
+                out.push(b'?');
+            } else {
+                out.push(b);
+            }
+        }
+    }
+}
+
 /// `name`, as a link to the file at the absolute `path` (OSC 8).
 pub fn file_link(name: &[u8], path: &[u8]) -> Vec<u8> {
     let mut s = b"\x1b]8;;".to_vec();
     s.extend(integration::file_url(&sys::hostname(), path));
     s.extend_from_slice(b"\x1b\\");
-    s.extend_from_slice(name);
+    push_sanitized(&mut s, name);
     s.extend_from_slice(b"\x1b]8;;\x1b\\");
     s
 }
@@ -1072,4 +1095,24 @@ pub fn startup(sh: &mut Shell) {
         }
     }
     crate::startcache::finish_startup(sh, run);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_link_sanitizes_control_chars() {
+        // C0 (ESC, BEL, LF, DEL), UTF-8 C1 (U+009B CSI, U+009C ST), and raw 8-bit C1 (0x9b).
+        let mut nasty = b"a\x1b]8;;evil\x07b\nc\x7fd".to_vec();
+        nasty.extend_from_slice("\u{009b}e\u{009c}f".as_bytes());
+        nasty.push(0x9b);
+        nasty.extend_from_slice("café.sh".as_bytes());
+        let link = file_link(&nasty, b"/tmp/x");
+        // Extract the visible text between the opening and closing OSC 8 STs.
+        let open_end = link.windows(2).position(|w| w == b"\x1b\\").unwrap() + 2;
+        let close_start = link.len() - b"\x1b]8;;\x1b\\".len();
+        let text = &link[open_end..close_start];
+        assert_eq!(text, "a?]8;;evil?b?c?d?e?f?café.sh".as_bytes());
+    }
 }

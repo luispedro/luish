@@ -1,4 +1,5 @@
 Unreleased
+    * Terminal integration: sanitize C0/C1 control characters in OSC 8 file links, file URLs, and std/notify OSC 777 notifications
     * Plugins: re-read config.toml after `plugin add` confirmation to preserve concurrent edits, and key git plugin directories by SHA-256
     * SSH mode: use a per-session random nonce for the relay SYNC marker
     * Plugins: reject symlinks escaping git checkouts and local path sources in git plugin manifests

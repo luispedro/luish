@@ -27,13 +27,17 @@ sh::hook("precmd", |status| {
     if took < after || sh::run("[ -t 1 ]") != 0 {
         return;
     }
-    // The text can't hold control characters, nor the title a `;`.
-    let text = command;
-    for c in ["\n", "\t", "\r"] {
-        text.replace(c, " ");
-    }
-    for c in ["\x1b", "\x07"] {
-        text.replace(c, "");
+    // The text can't hold C0 or C1 control characters, nor the title a `;`.
+    let text = "";
+    for c in command.to_chars() {
+        if c == '\n' || c == '\t' || c == '\r' {
+            text += " ";
+        } else {
+            let cp = c.to_int();
+            if cp >= 0x20 && (cp < 0x7f || cp > 0x9f) {
+                text += c;
+            }
+        }
     }
     text.trim();
     if text.len > 80 {

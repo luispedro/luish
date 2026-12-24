@@ -136,7 +136,13 @@ fn next_mode(mode: InputMode, key: KeyEvent) -> InputMode {
 /// unreserved in a URL path percent-encoded.
 pub fn file_url(host: &[u8], path: &[u8]) -> Vec<u8> {
     let mut url = b"file://".to_vec();
-    url.extend_from_slice(host);
+    for &c in host {
+        if c.is_ascii_alphanumeric() || b"-._~".contains(&c) {
+            url.push(c);
+        } else {
+            url.extend_from_slice(format!("%{c:02X}").as_bytes());
+        }
+    }
     for &c in path {
         if c.is_ascii_alphanumeric() || b"/-._~".contains(&c) {
             url.push(c);
@@ -156,6 +162,7 @@ mod tests {
         assert_eq!(file_url(b"box", b"/home/me"), b"file://box/home/me");
         assert_eq!(file_url(b"box", b"/a b/50%/#?"), b"file://box/a%20b/50%25/%23%3F");
         assert_eq!(file_url(b"", "/é\n".as_bytes()), b"file:///%C3%A9%0A");
+        assert_eq!(file_url(b"box\x1b\x07", b"/x"), b"file://box%1B%07/x");
     }
 
     #[test]
