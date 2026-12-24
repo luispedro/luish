@@ -665,9 +665,12 @@ fn cached(sh: &mut Shell, run: &mut Run, id: &[u8], stamp: Option<&str>, f: impl
     // The blocks that run meanwhile (in plugins) are cached as entries of
     // their own, and what they are keyed on is added to this one, with
     // the values their variables have now.
-    let start: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>> = (sh.vars.sorted().into_iter())
+    let mut start: crate::hash::HashMap<Vec<u8>, Option<Vec<u8>>> = (sh.vars.sorted().into_iter())
         .map(|(name, _)| (name.clone(), sh.get_var(name)))
         .collect();
+    for name in sh.vars.special_names() {
+        start.entry(name.to_vec()).or_insert_with(|| sh.get_var(name));
+    }
     let placeholder = Run::new(Cache::new(b""), None, false);
     let mut nested = std::mem::replace(run, placeholder);
     nested.nested = Some(Nested::default());
@@ -1251,6 +1254,9 @@ fn diff_caches(old: &Cache, new: &Cache, diffs: &mut Vec<String>) {
         let what = label(n);
         if let Some(o) = old.entries.iter().find(|o| o.id == n.id && o.key == n.key) {
             diff_deps(&o.deps, &n.deps, diffs);
+            if o.status != n.status {
+                diffs.push(format!("{what}: status {} -> {}", o.status, n.status));
+            }
             let decode = |e: &Entry| decode_changes(&e.changes).unwrap_or_default();
             diff_changes(&what, &decode(o), &decode(n), diffs);
             continue;

@@ -92,7 +92,7 @@ impl<'a> Printer<'a> {
 
     fn function(&mut self, names: &[impl AsRef<[u8]>], body: &FunctionBody) {
         match names {
-            [name] if is_valid_name(name.as_ref()) && !is_reserved(name.as_ref()) => {
+            [name] if is_valid_name(name.as_ref()) && !is_reserved(name.as_ref()) && name.as_ref() != b"repeat" => {
                 self.w(name.as_ref());
                 self.w(b"() ");
             }
@@ -231,7 +231,11 @@ impl<'a> Printer<'a> {
         // redirections first, where they make it a command.
         let reserved = sc.assigns.is_empty()
             && !sc.redirs.is_empty()
-            && sc.words.first().and_then(|w| w.as_literal()).is_some_and(is_reserved);
+            && sc
+                .words
+                .first()
+                .and_then(|w| w.as_literal())
+                .is_some_and(|w| is_reserved(w) || w == b"repeat");
         if reserved {
             for r in &sc.redirs {
                 sep(self);
@@ -495,7 +499,7 @@ impl<'a> Printer<'a> {
                 WordPart::ProcSubst { kind, list } => self.cmdsubst(kind.opener(), list),
                 WordPart::Arith(w) => {
                     self.w(b"$((");
-                    self.word(w);
+                    self.parts(&w.0);
                     self.w(b"))");
                 }
                 WordPart::GlobQual(q) => {
@@ -585,22 +589,22 @@ impl<'a> Printer<'a> {
             ParamOp::Substring(offset, len) => {
                 // The text of a negative offset starts with a space or `(`.
                 self.w(b":");
-                self.word(offset);
+                self.parts(&offset.0);
                 if let Some(len) = len {
                     self.w(b":");
-                    self.word(len);
+                    self.parts(&len.0);
                 }
                 self.w(b"}");
                 return;
             }
             ParamOp::Replace(how, pat, rep) => {
                 self.w(how.text());
-                self.word(pat);
+                self.parts(&pat.0);
                 // Without a replacement, no `/`: `${x//}` would be `//`
                 // with an empty pattern.
                 if !rep.0.is_empty() {
                     self.w(b"/");
-                    self.word(rep);
+                    self.parts(&rep.0);
                 }
                 self.w(b"}");
                 return;
@@ -618,7 +622,7 @@ impl<'a> Printer<'a> {
             self.w(b":");
         }
         self.w(op);
-        self.word(word);
+        self.parts(&word.0);
         self.w(b"}");
     }
 
@@ -631,17 +635,17 @@ impl<'a> Printer<'a> {
             Some(Index::Star) => self.w(b"[*]"),
             Some(Index::Expr(w)) => {
                 self.w(b"[");
-                self.word(w);
+                self.parts(&w.0);
                 self.w(b"]");
             }
             Some(Index::Slice(s)) => {
                 self.w(b"[");
                 if let Some(w) = &s.0 {
-                    self.word(w);
+                    self.parts(&w.0);
                 }
                 self.w(b"..");
                 if let Some(w) = &s.1 {
-                    self.word(w);
+                    self.parts(&w.0);
                 }
                 self.w(b"]");
             }
@@ -1230,6 +1234,16 @@ mod tests {
         assert_eq!(
             print(b"f() { G G >G; a.txt a.txt; }", &aliases),
             "f() {\n    \\G \\G >\\G\n    \\a.txt a.txt\n}\n"
+        );
+        // Global aliases are not expanded inside $((...)) or ${...}.
+        assert_eq!(
+            print(b"f() { echo $((G)) \"${x:-G}\"; }", &aliases),
+            "f() {\n    echo $((G)) \"${x:-G}\"\n}\n"
+        );
+        // `repeat` is a reserved word when syntax.repeat is on.
+        assert_eq!(
+            print(b"function repeat { :; }", &aliases),
+            "function repeat {\n    :\n}\n"
         );
     }
 }

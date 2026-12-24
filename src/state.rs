@@ -188,24 +188,44 @@ impl Shell {
 
         let vars = self.vars.sorted();
         for (name, var) in &vars {
-            if PROCESS_VARS.contains(&name.as_slice()) || (!var.exported && var.value.is_none()) {
+            let tr = var.transform;
+            if PROCESS_VARS.contains(&name.as_slice()) || (!var.exported && var.value.is_none() && !tr.any()) {
                 continue;
             }
             let mut t = Vec::new();
-            if let Some(crate::vars::Value::Assoc(_)) = var.value {
-                t.extend_from_slice(b"typeset -gA ");
+            let assoc = matches!(var.value, Some(crate::vars::Value::Assoc(_)));
+            if assoc || tr.any() {
+                t.extend_from_slice(b"typeset -g");
+                if assoc {
+                    t.push(b'A');
+                }
+                if tr.integer {
+                    t.push(b'i');
+                }
+                if tr.lower {
+                    t.push(b'l');
+                }
+                if tr.upper {
+                    t.push(b'u');
+                }
+                if tr.unique {
+                    t.push(b'U');
+                }
+                t.push(b' ');
                 t.extend_from_slice(name);
                 t.push(b'\n');
             }
-            if var.exported {
-                t.extend_from_slice(b"export ");
+            if var.exported || var.value.is_some() {
+                if var.exported {
+                    t.extend_from_slice(b"export ");
+                }
+                t.extend_from_slice(name);
+                if let Some(v) = &var.value {
+                    t.push(b'=');
+                    t.extend(quote_value(v));
+                }
+                t.push(b'\n');
             }
-            t.extend_from_slice(name);
-            if let Some(v) = &var.value {
-                t.push(b'=');
-                t.extend(quote_value(v));
-            }
-            t.push(b'\n');
             add(Kind::Var, name, t);
         }
         for (name, var) in &vars {
@@ -390,7 +410,7 @@ pub fn changes(before: &[Entry], after: &[Entry]) -> Vec<Change> {
         let quoted = || single_quote(&e.name);
         let mut text = match e.kind {
             Kind::Var => [b"unset -v ".to_vec(), e.name.clone()].concat(),
-            Kind::Function => [b"unset -f ".to_vec(), e.name.clone()].concat(),
+            Kind::Function => [b"unset -f -- ".to_vec(), quoted()].concat(),
             Kind::Alias => [b"command unalias -- ".to_vec(), quoted()].concat(),
             Kind::SuffixAlias => [b"command unalias -s -- ".to_vec(), quoted()].concat(),
             Kind::Trap => [b"trap - ".to_vec(), e.name.clone()].concat(),
