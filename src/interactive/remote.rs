@@ -25,10 +25,6 @@ use crate::shell::Shell;
 use crate::style::{Color, Style};
 use crate::sys;
 
-/// What the shell writes to the pty before it asks for a line, so that the
-/// relay sends the client all the output before the request (`relay.rs`).
-pub const SYNC: &[u8] = b"\x1b]6973;luish-sync\x07";
-
 /// How long the highlighter waits for the server to answer about a file
 /// before it draws the line without the answer.
 const LOOKUP_WAIT: Duration = Duration::from_millis(20);
@@ -40,6 +36,8 @@ type Lookups = HashMap<(Query, Vec<u8>), Option<Found>>;
 thread_local! {
     /// On the server: the shell's end of the socket to the relay.
     static SERVE: Cell<i32> = const { Cell::new(-1) };
+    /// Per-session `SYNC` marker shared with the relay.
+    static SYNC: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static FROM_RELAY: RefCell<Reader> = RefCell::default();
     /// What the client has been sent of the history.
     static SENT: RefCell<Sent> = RefCell::default();
@@ -71,9 +69,10 @@ pub fn serving() -> bool {
     SERVE.get() >= 0
 }
 
-/// Makes this shell the server, talking to the relay over `fd`.
-pub fn start_serving(fd: i32) {
+/// Makes this shell the server, talking to the relay over `fd` with `sync`.
+pub fn start_serving(fd: i32, sync: Vec<u8>) {
     SERVE.set(fd);
+    SYNC.set(sync);
 }
 
 /// Reads a line through the client, as `req` asks, answering its questions
@@ -104,7 +103,7 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
     }
     let mut e = Enc::default();
     encode_request(&mut e, &req, history.as_ref(), commands.as_deref(), &typeahead());
-    sys::write_all(1, SYNC);
+    SYNC.with_borrow(|sync| sys::write_all(1, sync));
     if !crate::remote::write_socket_frame(fd, msg::REQUEST, &e.buf) {
         sh.exit(128 + libc::SIGHUP);
     }

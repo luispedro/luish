@@ -315,8 +315,9 @@ fn run(mut args: Vec<Vec<u8>>) -> ! {
             }
         }
     }
-    if let Some(fd) = serve {
-        interactive::remote::start_serving(fd);
+    let serving = serve.is_some();
+    if let Some((fd, sync)) = serve {
+        interactive::remote::start_serving(fd, sync);
     }
     if !no_rcs {
         if matches!(input, Input::Editor) && sys::isatty(2) && !sh.no_plugins {
@@ -339,7 +340,7 @@ fn run(mut args: Vec<Vec<u8>>) -> ! {
     }
     // `vars.trace_after_startup`: tracing starts now.
     sh.end_startup();
-    if interactive && matches!(input, Input::Editor) && serve.is_none() && sys::isatty(2) {
+    if interactive && matches!(input, Input::Editor) && !serving && sys::isatty(2) {
         plugins::auto_update_start(&mut sh);
     }
     if interactive {

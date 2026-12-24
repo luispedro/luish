@@ -23,8 +23,39 @@ use std::time::Instant;
 
 use super::chaos::Chaos;
 use super::{Dec, Enc, Forward, Frame, MAGIC, Reader, VERSION, msg, write_frame};
-use crate::interactive::remote::SYNC;
 use crate::sys;
+
+/// Generates a per-session `SYNC` marker with a 128-bit random nonce so
+/// arbitrary program output cannot spoof it and desync the relay.
+fn make_sync_marker() -> Vec<u8> {
+    let mut bytes = [0u8; 16];
+    let ok = sys::open(b"/dev/urandom", libc::O_RDONLY, 0).ok().is_some_and(|fd| {
+        let mut got = 0;
+        while got < bytes.len() {
+            match sys::read(fd, &mut bytes[got..], false) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => got += n,
+            }
+        }
+        sys::close(fd);
+        got == bytes.len()
+    });
+    if !ok {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let a = t.as_nanos() as u64 ^ (sys::getpid() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let b = (t.as_nanos() >> 64) as u64 ^ 0xbf58_476d_1ce4_e5b9;
+        bytes[..8].copy_from_slice(&a.to_le_bytes());
+        bytes[8..].copy_from_slice(&b.to_le_bytes());
+    }
+    let mut out = b"\x1b]6973;luish-sync-".to_vec();
+    for b in bytes {
+        out.extend_from_slice(format!("{b:02x}").as_bytes());
+    }
+    out.push(0x07);
+    out
+}
 
 fn fail(what: &str) -> ! {
     let msg = format!("luish --serve: {what}\n");
@@ -36,7 +67,7 @@ fn fail(what: &str) -> ! {
 /// onto it. Returns in the shell, with its end of the socket to the relay,
 /// after taking the client's variables for its terminal and locale
 /// (`forward`); the relay never returns.
-pub fn start() -> i32 {
+pub fn start() -> (i32, Vec<u8>) {
     let chaos = Chaos::from_env().unwrap_or_else(|()| fail("LUISH_CHAOS must be 0, 1 or 2, or LEVEL:SEED"));
     let mut hello = Enc::default();
     hello.u32(VERSION).str(env!("CARGO_PKG_VERSION"));
@@ -83,6 +114,7 @@ pub fn start() -> i32 {
     {
         fail(&format!("socketpair: {}", sys::strerror(sys::errno())));
     }
+    let sync = make_sync_marker();
     let pid = sys::fork().unwrap_or_else(|e| fail(&format!("fork: {}", sys::strerror(e))));
     if pid == 0 {
         sys::close(master);
@@ -99,7 +131,7 @@ pub fn start() -> i32 {
         if slave > 2 {
             sys::close(slave);
         }
-        return sv[1];
+        return (sv[1], sync);
     }
     sys::close(slave);
     sys::close(sv[1]);
@@ -122,6 +154,7 @@ pub fn start() -> i32 {
         ctl: sv[0],
         ctl_open: true,
         pid,
+        sync,
         from_client,
         from_shell: Reader::default(),
         held: VecDeque::new(),
@@ -142,6 +175,8 @@ struct Relay {
     /// False once the shell closes `ctl` (exited or `exec`d another program).
     ctl_open: bool,
     pid: i32,
+    /// Per-session `SYNC` marker shared with the forked shell.
+    sync: Vec<u8>,
     from_client: Reader,
     from_shell: Reader,
     /// Requests for a line waiting for their `SYNC`.
@@ -372,15 +407,16 @@ impl Relay {
         self.kept.extend_from_slice(data);
         let mut out = Vec::with_capacity(self.kept.len());
         let mut rest = &self.kept[..];
-        while let Some(i) = rest.windows(SYNC.len()).position(|w| w == SYNC) {
+        let sync = &self.sync;
+        while let Some(i) = rest.windows(sync.len()).position(|w| w == sync.as_slice()) {
             out.extend_from_slice(&rest[..i]);
-            rest = &rest[i + SYNC.len()..];
+            rest = &rest[i + sync.len()..];
             self.syncs += 1;
         }
         // The longest end that may be the start of a `SYNC` is kept back.
-        let keep = (1..SYNC.len().min(rest.len() + 1))
+        let keep = (1..sync.len().min(rest.len() + 1))
             .rev()
-            .find(|&n| SYNC.starts_with(&rest[rest.len() - n..]))
+            .find(|&n| sync.starts_with(&rest[rest.len() - n..]))
             .unwrap_or(0);
         out.extend_from_slice(&rest[..rest.len() - keep]);
         self.kept = rest[rest.len() - keep..].to_vec();
@@ -424,5 +460,20 @@ impl Relay {
             self.arrive();
         }
         sys::exit(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_marker_is_random_osc() {
+        let a = make_sync_marker();
+        let b = make_sync_marker();
+        assert!(a.starts_with(b"\x1b]6973;luish-sync-"));
+        assert!(a.ends_with(b"\x07"));
+        assert_eq!(a.len(), b"\x1b]6973;luish-sync-".len() + 32 + 1);
+        assert_ne!(a, b);
     }
 }
