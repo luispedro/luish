@@ -1248,13 +1248,17 @@ impl Shell {
                 return Err(Flow::Error(2));
             }
         };
-        let pid = self.fork_or_error()?;
+        let pid = match self.fork_or_error() {
+            Ok(pid) => pid,
+            Err(e) => {
+                sys::close(r);
+                sys::close(w);
+                return Err(e);
+            }
+        };
         if pid == 0 {
             sys::close(r);
-            if w != 1 {
-                let _ = sys::dup2(w, 1);
-                sys::close(w);
-            }
+            let _ = sys::dup_to_stdio(w, 1);
             // As in dash, a condition around `$(...)` doesn't suppress
             // `set -e` inside it.
             self.errexit_suppressed = 0;
@@ -1293,9 +1297,40 @@ impl Shell {
         let capture = if reply {
             None
         } else {
-            let file = self.capture_file()?;
-            let saved = sys::dup_high(1).ok();
-            let _ = sys::dup2(file, 1);
+            let saved = match sys::dup_high(1) {
+                Ok(fd) => Some(fd),
+                Err(libc::EBADF) => None,
+                Err(e) => {
+                    self.error(format!("cannot duplicate fd 1: {}", sys::strerror(e)));
+                    return Err(Flow::Error(2));
+                }
+            };
+            let mut file = match self.capture_file() {
+                Ok(f) => f,
+                Err(e) => {
+                    if let Some(fd) = saved {
+                        sys::close(fd);
+                    }
+                    return Err(e);
+                }
+            };
+            if file == 1 {
+                // fd 1 was closed, so capture_file opened at 1: keep a
+                // separate close-on-exec handle to read back after restoring.
+                match sys::dup_high(file) {
+                    Ok(h) => {
+                        let _ = sys::dup_to_stdio(file, 1);
+                        file = h;
+                    }
+                    Err(e) => {
+                        sys::close(file);
+                        self.error(format!("cannot duplicate fd: {}", sys::strerror(e)));
+                        return Err(Flow::Error(2));
+                    }
+                }
+            } else {
+                let _ = sys::dup2(file, 1);
+            }
             Some((file, saved))
         };
         let saved_loop = std::mem::replace(&mut self.loop_depth, 0);

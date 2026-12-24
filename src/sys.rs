@@ -27,6 +27,9 @@ pub fn write_all(fd: i32, mut data: &[u8]) -> bool {
             }
             return false;
         }
+        if n == 0 {
+            return false;
+        }
         data = &data[n as usize..];
     }
     true
@@ -205,12 +208,41 @@ pub fn close(fd: i32) {
 }
 
 pub fn dup2(from: i32, to: i32) -> Result<(), i32> {
-    // SAFETY: plain dup2.
-    if unsafe { libc::dup2(from, to) } < 0 {
-        Err(errno())
-    } else {
-        Ok(())
+    loop {
+        // SAFETY: plain dup2.
+        if unsafe { libc::dup2(from, to) } >= 0 {
+            return Ok(());
+        }
+        let e = errno();
+        if e != libc::EINTR {
+            return Err(e);
+        }
     }
+}
+
+/// Moves a newly opened (close-on-exec) `fd` onto `target` so that it is
+/// inherited by children: if `fd != target`, duplicates and closes `fd`;
+/// if `fd == target`, clears `FD_CLOEXEC`.
+pub fn dup_to_stdio(fd: i32, target: i32) -> Result<(), i32> {
+    if fd != target {
+        let r = dup2(fd, target);
+        close(fd);
+        r
+    } else {
+        // SAFETY: plain fcntl clearing FD_CLOEXEC on an fd we own.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } < 0 {
+            Err(errno())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The capacity of the pipe `fd`, in bytes (at least `PIPE_BUF` on fallback).
+pub fn pipe_size(fd: i32) -> usize {
+    // SAFETY: plain fcntl querying pipe capacity.
+    let r = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    if r > 0 { r as usize } else { 4096 }
 }
 
 /// Duplicates `fd` to a close-on-exec fd numbered 10 or above.

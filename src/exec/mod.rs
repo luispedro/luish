@@ -194,14 +194,21 @@ impl Shell {
             self.remember_command(cmd);
             let pid = self.fork_child(kind)?;
             if pid == 0 {
+                let mut pipe_w = pipe.map(|(r, w)| {
+                    sys::close(r);
+                    w
+                });
                 if let Some(r) = prev_read {
-                    let _ = sys::dup2(r, 0);
-                    sys::close(r);
+                    if pipe_w == Some(0)
+                        && let Ok(moved) = sys::dup_high(0)
+                    {
+                        sys::close(0);
+                        pipe_w = Some(moved);
+                    }
+                    let _ = sys::dup_to_stdio(r, 0);
                 }
-                if let Some((r, w)) = pipe {
-                    sys::close(r);
-                    let _ = sys::dup2(w, 1);
-                    sys::close(w);
+                if let Some(w) = pipe_w {
+                    let _ = sys::dup_to_stdio(w, 1);
                 }
                 let res = self.run_command(cmd, true);
                 self.child_exit(res);

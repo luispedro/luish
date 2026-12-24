@@ -40,7 +40,9 @@ impl Shell {
         // child then clears), so keep signals blocked until then. Without
         // traps, job control or an interactive shell, the child inherits the
         // default dispositions and there is nothing to protect.
-        let saved_mask = (self.interactive || self.jobctl() || self.has_traps()).then(sys::block_signals);
+        let saved_mask =
+            (self.interactive || self.jobctl() || self.has_traps() || matches!(kind, ForkKind::Background(_)))
+                .then(sys::block_signals);
         match sys::fork() {
             Ok(0) => {
                 let jobctl = self.jobctl.take();
@@ -66,11 +68,13 @@ impl Shell {
                         if pgid == 0
                             && let Ok(fd) = sys::open(b"/dev/null", libc::O_RDONLY, 0)
                         {
-                            let _ = sys::dup2(fd, 0);
-                            sys::close(fd);
+                            let _ = sys::dup_to_stdio(fd, 0);
                         }
                     }
                     _ => {}
+                }
+                if let Some(t) = jobctl {
+                    sys::close(t.fd);
                 }
                 if let Some(mask) = &saved_mask {
                     sys::set_signal_mask(mask);
@@ -100,6 +104,7 @@ impl Shell {
     fn child_reset(&mut self) {
         self.in_subshell = true;
         self.jobs.clear();
+        self.procsub_orphans.clear();
         self.vars.child_reset();
         // Traps with an action are reset; ignored signals stay ignored.
         for sig in 1..NSIG {

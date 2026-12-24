@@ -231,11 +231,18 @@ impl JobTable {
         let job = self.get_mut(i);
         for p in &mut job.procs {
             if p.pid == pid {
-                p.status = Some(ws);
+                p.status = match ws {
+                    WaitStatus::Continued => None,
+                    other => Some(other),
+                };
             }
         }
         let state = job.update_state();
-        if state != JobState::Running {
+        if state == JobState::Running && job.state == JobState::Stopped {
+            job.state = JobState::Running;
+            job.stop_status = None;
+            job.changed = true;
+        } else if state != JobState::Running {
             job.changed = true;
             if job.state != state {
                 job.state = state;
@@ -353,13 +360,19 @@ impl Shell {
                 .find(|&fd| sys::isatty(fd))
                 .and_then(|fd| sys::dup_high(fd).ok()),
         };
-        // Wait until we are in the foreground.
+        // Wait until we are in the foreground. If SIGTTIN is ignored, trapped
+        // or blocked, sending it won't stop us — bail out instead of spinning.
         let pgrp = fd.and_then(|fd| {
+            let sigttin_unstoppable = crate::signals::ignored_on_entry(libc::SIGTTIN as usize)
+                || self.traps[libc::SIGTTIN as usize].is_some();
+            let mut tries = 0;
             loop {
                 match sys::tcgetpgrp(fd) {
                     Err(_) => break None,
                     Ok(p) if p == sys::getpgrp() => break Some(p),
+                    Ok(_) if sigttin_unstoppable || tries >= 8 => break None,
                     Ok(_) => {
+                        tries += 1;
                         let _ = sys::kill(0, libc::SIGTTIN);
                     }
                 }
@@ -388,7 +401,12 @@ impl Shell {
     /// Records the status of any children that changed state, without
     /// blocking.
     pub fn reap_jobs(&mut self) {
-        let flags = libc::WNOHANG | if self.jobctl() { libc::WUNTRACED } else { 0 };
+        let flags = libc::WNOHANG
+            | if self.jobctl() {
+                libc::WUNTRACED | libc::WCONTINUED
+            } else {
+                0
+            };
         while let Ok(Some((pid, ws))) = sys::waitpid(-1, flags) {
             self.jobs.record(pid, ws);
         }
@@ -397,7 +415,11 @@ impl Shell {
     /// Waits for any child to change state and records its new status. With
     /// `interruptible`, a trapped signal ends the wait after its trap runs.
     pub fn wait_any(&mut self, interruptible: bool) -> Result<Waited, Flow> {
-        let flags = if self.jobctl() { libc::WUNTRACED } else { 0 };
+        let flags = if self.jobctl() {
+            libc::WUNTRACED | libc::WCONTINUED
+        } else {
+            0
+        };
         loop {
             // A signal whose handler ran outside `waitpid` (before it, or as it
             // returned a child that exited at the same time, such as the one
@@ -455,16 +477,20 @@ impl Shell {
             }
         }
         let job = self.jobs.get(i);
-        let status = match job.procs.last().and_then(|p| p.status) {
-            Some(WaitStatus::Stopped(sig)) => 128 + sig,
-            _ => job.status(),
+        let status = if job.state == JobState::Stopped {
+            job.stop_status.map_or_else(|| job.status(), |s| s.code())
+        } else {
+            job.status()
         };
-        let sigint = matches!(
-            job.procs.last().and_then(|p| p.status),
-            Some(WaitStatus::Signaled(libc::SIGINT, _))
-        );
+        let sigint = job
+            .procs
+            .iter()
+            .any(|p| matches!(p.status, Some(WaitStatus::Signaled(libc::SIGINT, _))));
         let abnormal = job.state == JobState::Stopped
-            || matches!(job.procs.last().and_then(|p| p.status), Some(WaitStatus::Signaled(..)));
+            || job
+                .procs
+                .iter()
+                .any(|p| matches!(p.status, Some(WaitStatus::Signaled(..))));
         let done = job.state == JobState::Done;
         if job.procs.len() > 1 {
             self.pipestatus = job.procs.iter().map(|p| p.status.map_or(0, |s| s.code())).collect();

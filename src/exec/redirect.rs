@@ -173,7 +173,7 @@ impl Shell {
         if let Some(st) = sys::fstat(fd)
             && st.st_mode & libc::S_IFMT == libc::S_IFREG
         {
-            out.reserve(st.st_size.max(0) as usize);
+            let _ = out.try_reserve((st.st_size.max(0) as usize).min(16 << 20));
         }
         let mut buf = [0u8; 8192];
         let r = loop {
@@ -195,31 +195,66 @@ impl Shell {
         r
     }
 
+    /// Moves the job-control terminal fd out of the way if a user redirection
+    /// targets it directly (e.g. `exec 10>&-` or `10>/tmp/x`).
+    fn protect_internal_fd(&mut self, fd: i32) {
+        if let Some(t) = &mut self.jobctl
+            && t.fd == fd
+            && let Ok(moved) = sys::dup_high(t.fd)
+        {
+            sys::close(t.fd);
+            t.fd = moved;
+        }
+    }
+
     fn apply_redirect(&mut self, r: &Redirect, save: bool, saved: &mut SavedFds) -> Result<(), RedirError> {
         if let Some(name) = &r.var {
             return self.apply_var_redirect(r, name);
         }
-        let fd = r.fd.unwrap_or(r.kind.default_fd()) as i32;
+        let Ok(fd) = i32::try_from(r.fd.unwrap_or(r.kind.default_fd())) else {
+            self.error("Bad file descriptor");
+            return Err(RedirError::Open(2));
+        };
+        self.protect_internal_fd(fd);
         let action = self.redirect_source(r, fd)?;
         if save && !saved.0.iter().any(|(f, _)| *f == fd) {
-            let copy = sys::dup_high(fd).ok();
+            // If opening the target returned `fd` itself, `fd` was closed
+            // beforehand; saving it now would duplicate the new file and leak
+            // it open on restore.
+            let was_closed = matches!(action, Action::Owned(new) if new == fd);
+            let copy = if was_closed || !sys::fd_is_users(fd) {
+                None
+            } else {
+                sys::dup_high(fd).ok()
+            };
             saved.0.push((fd, copy));
         }
         match action {
             Action::Owned(new) => {
                 if new != fd {
-                    let _ = sys::dup2(new, fd);
+                    let r = sys::dup2(new, fd);
                     sys::close(new);
+                    if let Err(e) = r {
+                        self.error(format!("{fd}: {}", sys::strerror(e)));
+                        return Err(RedirError::Open(2));
+                    }
                 } else {
                     clear_cloexec(fd);
                 }
             }
             Action::Dup(src) => {
-                if src != fd {
-                    let _ = sys::dup2(src, fd);
+                if src != fd
+                    && let Err(e) = sys::dup2(src, fd)
+                {
+                    self.error(format!("{fd}: {}", sys::strerror(e)));
+                    return Err(RedirError::Open(2));
                 }
             }
-            Action::Close => sys::close(fd),
+            Action::Close => {
+                if sys::fd_is_users(fd) {
+                    sys::close(fd);
+                }
+            }
         }
         Ok(())
     }
@@ -265,7 +300,9 @@ impl Shell {
                     self.error(format!("parameter {shown} does not contain a file descriptor"));
                     return Err(RedirError::Open(1));
                 };
-                sys::close(fd);
+                if sys::fd_is_users(fd) {
+                    sys::close(fd);
+                }
                 Ok(())
             }
             action => {
@@ -307,14 +344,21 @@ impl Shell {
             RedirKind::In => open(self, O_RDONLY, false),
             RedirKind::Out if self.opt(Opt::Noclobber) => match sys::open(target, O_WRONLY | O_CREAT | O_EXCL, 0o666) {
                 Ok(fd) => Ok(Action::Owned(fd)),
-                Err(libc::EEXIST) => {
-                    let regular = sys::stat(target).is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG);
-                    if regular {
-                        self.error(format!("cannot create {name}: File exists"));
-                        return Err(RedirError::Open(2));
+                Err(libc::EEXIST) => match sys::open(target, O_WRONLY, 0o666) {
+                    Ok(fd) => {
+                        let regular = sys::fstat(fd).is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG);
+                        if regular {
+                            sys::close(fd);
+                            self.error(format!("cannot create {name}: File exists"));
+                            return Err(RedirError::Open(2));
+                        }
+                        Ok(Action::Owned(fd))
                     }
-                    open(self, O_WRONLY, true)
-                }
+                    Err(e) => {
+                        self.error(format!("cannot create {name}: {}", create_error(e)));
+                        Err(RedirError::Open(2))
+                    }
+                },
                 Err(e) => {
                     self.error(format!("cannot create {name}: {}", create_error(e)));
                     Err(RedirError::Open(2))
@@ -370,14 +414,26 @@ impl Shell {
         if text.len() <= 65536
             && let Ok((r, w)) = sys::pipe()
         {
-            sys::write_all(w, text);
-            sys::close(w);
-            return Ok(r);
+            if text.len() <= sys::pipe_size(w) {
+                let ok = sys::write_all(w, text);
+                sys::close(w);
+                if ok {
+                    return Ok(r);
+                }
+                sys::close(r);
+            } else {
+                sys::close(r);
+                sys::close(w);
+            }
         }
         // Too big for a pipe buffer: use an unlinked temporary file.
         let (fd, path) = self.temp_file(b"luish-heredoc-")?;
         sys::unlink(&path);
-        sys::write_all(fd, text);
+        if !sys::write_all(fd, text) {
+            sys::close(fd);
+            self.error("cannot write temp file");
+            return Err(Flow::Error(2));
+        }
         let _ = sys::lseek(fd, 0, libc::SEEK_SET);
         Ok(fd)
     }

@@ -1,4 +1,5 @@
 Unreleased
+    * Redirections: fix fd leak on closed fds, protect internal fds, cap heredoc pipe writes
     * printf: fix wide integer formatting, negative `*` precision and width overflow
     * luish --ssh starts a login shell, as ssh does (-o ssh.no_login for
       the earlier behaviour)

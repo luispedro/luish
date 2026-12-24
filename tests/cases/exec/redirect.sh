@@ -12,3 +12,7 @@ cat <nonexistent; echo "status $?"
 echo abc > f7; set -C; echo def > f7; echo "clobber $?"; echo ghi >| f7; cat f7; set +C
 echo dup >&-; echo "closed $?"
 { echo a; echo b >&2; } > f8 2>&1; cat f8
+: 3>f9
+echo leaked >&3 2>/dev/null; echo "closed3 $?"
+(exec 0<&-; cat & wait)
+echo "bg0 $?"
