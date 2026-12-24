@@ -476,6 +476,33 @@ pub fn add_to(sh: &Shell, file: &[u8], text: &[u8], a: &Addition) -> Result<Stri
 
 const USAGE: &str = "usage: plugin add [-y] PLUGIN [NAME]";
 
+/// Reads `file`, returning an empty buffer if it doesn't exist yet and an
+/// error for any other I/O failure so unreadable configs aren't clobbered.
+fn read_existing(file: &[u8]) -> Result<Vec<u8>, String> {
+    match std::fs::read(crate::interactive::to_path(file)) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", String::from_utf8_lossy(file))),
+    }
+}
+
+/// Re-applies `a` against `current` when `file` changed between planning and
+/// confirmation, avoiding overwriting concurrent edits.
+fn finish_update(
+    sh: &Shell,
+    file: &[u8],
+    old: &[u8],
+    current: &[u8],
+    a: &Addition,
+    planned: String,
+) -> Result<String, String> {
+    if current == old {
+        Ok(planned)
+    } else {
+        add_to(sh, file, current, a)
+    }
+}
+
 /// `plugin add [-y] SPEC [NAME]`. `cmd` is the command, for messages.
 pub fn add(sh: &mut Shell, cmd: &[u8], args: &[Vec<u8>]) -> ExecResult {
     let yes = args
@@ -509,8 +536,11 @@ pub fn add(sh: &mut Shell, cmd: &[u8], args: &[Vec<u8>]) -> ExecResult {
         Ok(p) => std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()).to_vec(),
         Err(_) => file,
     };
-    let old = std::fs::read(crate::interactive::to_path(&file)).unwrap_or_default();
-    let new = match add_to(sh, &file, &old, &a) {
+    let old = match read_existing(&file) {
+        Ok(bytes) => bytes,
+        Err(e) => return fail(sh, e),
+    };
+    let mut new = match add_to(sh, &file, &old, &a) {
         Ok(new) => new,
         Err(e) => return fail(sh, e),
     };
@@ -524,9 +554,19 @@ pub fn add(sh: &mut Shell, cmd: &[u8], args: &[Vec<u8>]) -> ExecResult {
         String::from_utf8_lossy(&file),
         a.line
     );
-    if yes == 0 && !confirm(&question) {
-        sys::write_all(2, b"Nothing changed\n");
-        return Ok(1);
+    if yes == 0 {
+        if !confirm(&question) {
+            sys::write_all(2, b"Nothing changed\n");
+            return Ok(1);
+        }
+        let current = match read_existing(&file) {
+            Ok(bytes) => bytes,
+            Err(e) => return fail(sh, e),
+        };
+        new = match finish_update(sh, &file, &old, &current, &a, new) {
+            Ok(new) => new,
+            Err(e) => return fail(sh, e),
+        };
     }
     if let Err(e) = package::write_file(&file, &new) {
         return fail(sh, e);
@@ -639,5 +679,26 @@ mod tests {
             insert("[ plugins.enabled ]", "plugins.enabled", line),
             "[ plugins.enabled ]\nx = { gh = \"o/r\" }\n"
         );
+    }
+
+    #[test]
+    fn finish_update_merges_concurrent_edits() {
+        let sh = Shell::new();
+        let a = Addition {
+            table: "plugins.enabled",
+            name: "b".into(),
+            line: "b = { gh = \"o/b\" }".into(),
+            holds: Holds::Plugin,
+        };
+        let old = b"[plugins.enabled]\na = { gh = \"o/a\" }\n";
+        let planned = add_to(&sh, b"config.toml", old, &a).unwrap();
+        // Concurrent edit added plugin `c` while waiting for confirmation.
+        let current = b"[plugins.enabled]\na = { gh = \"o/a\" }\nc = { gh = \"o/c\" }\n";
+        let merged = finish_update(&sh, b"config.toml", old, current, &a, planned.clone()).unwrap();
+        assert!(merged.contains("c = { gh = \"o/c\" }"));
+        assert!(merged.contains("b = { gh = \"o/b\" }"));
+        // Concurrent edit adding the same plugin `b` fails instead of duplicating.
+        let conflicting = b"[plugins.enabled]\na = { gh = \"o/a\" }\nb = { gh = \"o/other\" }\n";
+        assert!(finish_update(&sh, b"config.toml", old, conflicting, &a, planned).is_err());
     }
 }

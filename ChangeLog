@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: re-read config.toml after `plugin add` confirmation to preserve concurrent edits, and key git plugin directories by SHA-256
     * SSH mode: use a per-session random nonce for the relay SYNC marker
     * Plugins: reject symlinks escaping git checkouts and local path sources in git plugin manifests
     * Plugins: fix git argument injection and subdir validation, run git/tar directly via execve with repo flock, preserve config.toml permissions, guard Rhai SHELL and autoupdate fds, and confine vcs::info reads
