@@ -10,8 +10,6 @@ mod utility;
 
 pub use fork::{ForkKind, report_signaled, signal_description};
 pub use procsubst::ProcSub;
-#[cfg(feature = "plugins")]
-pub use simple::shell_quote;
 pub use simple::{AssignValue, CommandKind};
 pub use utility::Subst;
 

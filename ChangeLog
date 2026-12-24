@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: fix git argument injection and subdir validation, run git/tar directly via execve with repo flock, preserve config.toml permissions, guard Rhai SHELL and autoupdate fds, and confine vcs::info reads
     * SSH mode: ignore SIGPIPE in relay, harden binary copy permissions, validate TAB_REPLY offsets, bound client buffers, and preserve errno in SIGWINCH
     * Interactive editor: fix panics in completion, bindkey display, and history substitution, fix double-quote highlighting escapes, and harden SHELL/histfile state
     * Unparser & startup cache: fix global alias escaping in $((...))/${...}, repeat functions, saved variable transforms, quoted unset -f, and special-var/status caching

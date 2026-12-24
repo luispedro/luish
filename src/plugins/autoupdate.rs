@@ -127,16 +127,21 @@ fn spawn_fetch(sh: &Shell, freq: u64) -> bool {
                     libc::SIGTTIN,
                     libc::SIGTTOU,
                     libc::SIGPIPE,
+                    libc::SIGCHLD,
                 ] {
                     libc::signal(sig, libc::SIG_DFL);
                 }
             }
             if let Ok(null) = sys::open(b"/dev/null", libc::O_RDWR, 0) {
                 for fd in 0..3 {
-                    let _ = sys::dup2(null, fd);
+                    if fd != null {
+                        let _ = sys::dup2(null, fd);
+                    }
                 }
                 if null > 2 {
                     sys::close(null);
+                } else {
+                    let _ = sys::dup_to_stdio(null, null);
                 }
             }
             sys::execve(&exe, &argv, &env);
@@ -144,8 +149,16 @@ fn spawn_fetch(sh: &Shell, freq: u64) -> bool {
         // SAFETY: leaving the child without running the shell's exit code.
         unsafe { libc::_exit(0) };
     }
-    let _ = sys::waitpid(pid, 0);
+    while matches!(sys::waitpid(pid, 0), Err(libc::EINTR)) {}
     true
+}
+
+struct FdGuard(i32);
+
+impl Drop for FdGuard {
+    fn drop(&mut self) {
+        sys::close(self.0);
+    }
 }
 
 /// `__luish_internal plugin auto-fetch FREQ`, which [`start`] runs in the
@@ -164,7 +177,8 @@ pub fn auto_fetch(sh: &mut Shell, cmd: &[u8], freq: u64) -> ExecResult {
     let Ok(fd) = sys::open(&lock, libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o600) else {
         return Ok(1);
     };
-    // SAFETY: flock on our own fd, held until the process exits.
+    let _guard = FdGuard(fd);
+    // SAFETY: flock on our own fd, held until `_guard` closes it on return.
     if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 || !due(sh, freq) {
         return Ok(0);
     }
@@ -231,9 +245,13 @@ pub fn prompt(sh: &mut Shell) {
     sys::write_all(2, format!("{word}\n").as_bytes());
     match after {
         None => {
-            let _ = package::sync(sh, b"plugin", Some(&[]), super::Trust::Always, false);
-            let note = ui.line(&[(Paint::Dim, "New shells load the new versions.")]);
-            sys::write_all(2, note.as_bytes());
+            if matches!(
+                package::sync(sh, b"plugin", Some(&[]), super::Trust::Always, false),
+                Ok(0)
+            ) {
+                let note = ui.line(&[(Paint::Dim, "New shells load the new versions.")]);
+                sys::write_all(2, note.as_bytes());
+            }
         }
         Some(text) => {
             let _ = package::answered(sh, word == "no");

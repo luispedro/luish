@@ -752,7 +752,7 @@ impl Reader<'_> {
                 self.err(o, format!("{name}.release: expected \"luish\", found {v:?}"));
                 return None;
             }
-            Some((f, (v, o))) if v.is_empty() || v.starts_with('-') || v.contains(['\0', '\n']) => {
+            Some((f, (v, o))) if !fetch::valid_ref(&v) => {
                 self.err(o, format!("{name}.{f}: bad value {v:?}"));
                 return None;
             }
@@ -763,8 +763,7 @@ impl Reader<'_> {
             None => None,
             Some((s, o)) => {
                 let s = s.trim_end_matches('/');
-                let bad = s.starts_with('/') || s.split('/').any(|c| c == ".." || c.is_empty()) || s.contains('\0');
-                if bad && !s.is_empty() {
+                if !s.is_empty() && !fetch::valid_subdir(s) {
                     self.err(o, format!("{name}.subdir: must be a relative path inside the source"));
                     return None;
                 }
@@ -791,7 +790,7 @@ impl Reader<'_> {
             }
             "git" => {
                 let (url, o) = get("git").unwrap_or_default();
-                if url.is_empty() || url.starts_with('-') || url.contains(['\0', '\n']) {
+                if !fetch::valid_url(&url) {
                     self.err(o, format!("{name}.git: bad URL {url:?}"));
                     return None;
                 }
@@ -1068,10 +1067,10 @@ fn read_lock(file: &[u8]) -> Result<Lock, LockError> {
             let refs = ["branch", "tag", "rev", "release"].map(|k| field(s, k));
             match refs {
                 [None, None, None, None] => Some(GitRef::Head),
-                [Some(b), None, None, None] => Some(GitRef::Branch(b)),
-                [None, Some(t), None, None] => Some(GitRef::Tag(t)),
-                [None, None, Some(r), None] => Some(GitRef::Rev(r)),
-                [None, None, None, Some(v)] => Some(GitRef::Release(v)),
+                [Some(b), None, None, None] if fetch::valid_ref(&b) => Some(GitRef::Branch(b)),
+                [None, Some(t), None, None] if fetch::valid_ref(&t) => Some(GitRef::Tag(t)),
+                [None, None, Some(r), None] if fetch::is_hash(&r) => Some(GitRef::Rev(r)),
+                [None, None, None, Some(v)] if fetch::valid_ref(&v) => Some(GitRef::Release(v)),
                 _ => None,
             }
         };
@@ -1079,7 +1078,9 @@ fn read_lock(file: &[u8]) -> Result<Lock, LockError> {
             let previous = field(&s, "locked");
             match (field(&s, "url"), gitref(&s), field(&s, "commit")) {
                 (Some(url), Some(at), Some(commit))
-                    if fetch::is_hash(&commit) && previous.as_deref().is_none_or(fetch::is_hash) =>
+                    if fetch::valid_url(&url)
+                        && fetch::is_hash(&commit)
+                        && previous.as_deref().is_none_or(fetch::is_hash) =>
                 {
                     lock.pins.push(Pin { url, at, commit });
                     lock.previous.push(previous);
@@ -1089,13 +1090,25 @@ fn read_lock(file: &[u8]) -> Result<Lock, LockError> {
         }
         for s in declared {
             let origin = match (field(&s, "url"), gitref(&s), field(&s, "path")) {
-                (Some(url), Some(at), None) => Some(Origin::Git { url, at }),
+                (Some(url), Some(at), None) if fetch::valid_url(&url) => Some(Origin::Git { url, at }),
                 (None, Some(GitRef::Head), Some(p)) if p.starts_with('/') => Some(Origin::Local(p.into_bytes())),
                 _ => None,
             };
-            match (field(&s, "name"), origin, field(&s, "declared-by")) {
-                (Some(name), Some(origin), Some(by)) if valid_name(&name) && name != "std" => {
-                    let subdir = field(&s, "subdir");
+            let subdir = match field(&s, "subdir") {
+                None => Some(None),
+                Some(sub) => {
+                    let sub = sub.trim_end_matches('/');
+                    if sub.is_empty() {
+                        Some(None)
+                    } else if fetch::valid_subdir(sub) {
+                        Some(Some(sub.to_string()))
+                    } else {
+                        None
+                    }
+                }
+            };
+            match (field(&s, "name"), origin, subdir, field(&s, "declared-by")) {
+                (Some(name), Some(origin), Some(subdir), Some(by)) if valid_name(&name) && name != "std" => {
                     let label = name.clone();
                     lock.declared.push(Declared {
                         name,
@@ -1169,20 +1182,43 @@ fn lock_text(pins: &[Pin], plugins: &[Resolved], declared: &[Declared]) -> Strin
     out
 }
 
-/// Writes `text` to `file` through a rename, unless it already holds it
-/// (so that the startup cache, which records the file, stays valid).
+/// Writes `text` to `file` through a rename, preserving the existing file's
+/// mode if present, unless it already holds `text` (so that the startup cache,
+/// which records the file, stays valid).
 pub(super) fn write_file(file: &[u8], text: &str) -> Result<(), String> {
     if std::fs::read(to_path(file)).is_ok_and(|t| t == text.as_bytes()) {
         return Ok(());
     }
-    let tmp = [file, format!(".{}", crate::sys::getpid()).as_bytes()].concat();
-    let r = std::fs::create_dir_all(to_path(parent(file)))
-        .and_then(|_| std::fs::write(to_path(&tmp), text))
-        .and_then(|_| std::fs::rename(to_path(&tmp), to_path(file)));
-    if r.is_err() {
-        let _ = std::fs::remove_file(to_path(&tmp));
+    let dir = parent(file);
+    std::fs::create_dir_all(to_path(dir))
+        .map_err(|e| format!("cannot write {}: {e}", String::from_utf8_lossy(file)))?;
+    let existing_mode = crate::sys::stat(file).map(|st| st.st_mode & 0o7777);
+    let prefix = [file, b"."].concat();
+    let (fd, tmp) = crate::sys::mkstemp(&prefix).map_err(|e| {
+        format!(
+            "cannot write {}: {}",
+            String::from_utf8_lossy(file),
+            crate::sys::strerror(e)
+        )
+    })?;
+    let mode = existing_mode.unwrap_or_else(|| {
+        let mask = crate::sys::umask(0);
+        crate::sys::umask(mask);
+        0o666 & !mask
+    });
+    // SAFETY: fchmod on an fd we own.
+    unsafe { libc::fchmod(fd, mode as libc::mode_t) };
+    let ok = crate::sys::write_all(fd, text.as_bytes());
+    crate::sys::close(fd);
+    if !ok {
+        crate::sys::unlink(&tmp);
+        return Err(format!("cannot write {}", String::from_utf8_lossy(file)));
     }
-    r.map_err(|e| format!("cannot write {}: {e}", String::from_utf8_lossy(file)))
+    if let Err(e) = std::fs::rename(to_path(&tmp), to_path(file)) {
+        crate::sys::unlink(&tmp);
+        return Err(format!("cannot write {}: {e}", String::from_utf8_lossy(file)));
+    }
+    Ok(())
 }
 
 // ----------------------------------------------------------------------

@@ -66,6 +66,13 @@ fn github(rest: &str) -> Result<Spec, String> {
             return Err(format!("{rest}: not a GitHub repository or directory"));
         };
         let (r, dir) = tail.split_once('/').unwrap_or((tail, ""));
+        if !super::fetch::valid_ref(r) {
+            return Err(format!("{r}: bad branch or commit"));
+        }
+        let dir = dir.trim_end_matches('/');
+        if !dir.is_empty() && !super::fetch::valid_subdir(dir) {
+            return Err(format!("{dir}: must be a relative path inside the repository"));
+        }
         let r = r.to_string();
         at = Some(match super::fetch::is_hash(&r) {
             true => ("rev", r),
@@ -163,6 +170,9 @@ fn parse(
     }
     let url = spec.contains("://") || spec.split_once(':').is_some_and(|(host, _)| host.contains('@'));
     if url {
+        if !super::fetch::valid_url(spec) {
+            return Err(format!("{spec}: bad git URL"));
+        }
         let path = spec.trim_end_matches('/');
         let last = path.rsplit(['/', ':']).next().unwrap_or("");
         let name = last.strip_suffix(".git").unwrap_or(last).to_string();
@@ -286,6 +296,7 @@ fn fetch_holds(sh: &mut Shell, url: &str, at: &GitRef, subdir: Option<&str>, lab
     sh.out(format!("Fetching {label}\n").as_bytes());
     let commit = fetch::resolve(sh, url, at).map_err(|e| format!("{label}: {e}"))?;
     let tmp = [&data[..], format!("/.add.{}", sys::getpid()).as_bytes()].concat();
+    let _ = std::fs::remove_dir_all(to_path(&tmp));
     let r = fetch::extract(sh, &tmp, url, at, &commit)
         .map_err(|e| format!("{label}: {e}"))
         .and_then(|_| {

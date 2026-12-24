@@ -16,7 +16,6 @@
 //! locked commits, and never runs git.
 
 use super::package::GitRef;
-use crate::exec::shell_quote;
 use crate::interactive::to_path;
 use crate::shell::Shell;
 use crate::sys;
@@ -73,22 +72,83 @@ pub fn checkout(data: &[u8], url: &str, commit: &str) -> Vec<u8> {
     [data, b"/src/", repo_key(url).as_bytes(), b"/", commit.as_bytes()].concat()
 }
 
+/// Whether `url` is a safe git repository URL (no leading `-`, control
+/// characters, or dangerous git helper transports).
+pub fn valid_url(url: &str) -> bool {
+    !url.is_empty()
+        && !url.starts_with('-')
+        && !url.chars().any(|c| c.is_control())
+        && !url.starts_with("ext::")
+        && !url.starts_with("fd::")
+}
+
+/// Whether `r` is a safe git branch or tag name (no leading `-`, refspec
+/// separator `:`, whitespace, control characters, `..`, or `@{`).
+pub fn valid_ref(r: &str) -> bool {
+    !r.is_empty()
+        && !r.starts_with('-')
+        && !r.chars().any(|c| c.is_control() || c.is_ascii_whitespace())
+        && !r.contains(':')
+        && !r.contains("..")
+        && !r.contains("@{")
+}
+
+/// Whether `s` is a safe relative subdirectory inside a source checkout.
+pub fn valid_subdir(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('/')
+        && !s.contains('\0')
+        && !s.split('/').any(|c| c == ".." || c == "." || c.is_empty())
+}
+
 /// Runs git in the repository `dir`, and gives its output. Its errors go to
-/// the shell's standard error.
-fn git(sh: &mut Shell, dir: &[u8], args: &[&str]) -> Result<Vec<u8>, String> {
+/// the shell's standard error. Executed directly without shell parsing so
+/// user aliases cannot interfere and non-UTF-8 paths are preserved.
+fn git_bytes(sh: &mut Shell, dir: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, String> {
+    let mut argv: Vec<Vec<u8>> = Vec::with_capacity(args.len() + 3);
+    argv.push(b"git".to_vec());
+    argv.push(b"-C".to_vec());
+    argv.push(dir.to_vec());
+    argv.extend(args.iter().map(|a| a.to_vec()));
     // No prompt for a password: a mistyped repository on GitHub asks for
     // one. Credential helpers still work.
-    let mut script = b"GIT_TERMINAL_PROMPT=0 command git -C ".to_vec();
-    script.extend(shell_quote(dir));
-    for a in args {
-        script.push(b' ');
-        script.extend(shell_quote(a.as_bytes()));
-    }
-    match super::capture(sh, &script) {
-        Ok((0, out)) => Ok(out),
-        Ok((s, _)) if s == 128 + libc::SIGINT => Err("interrupted".into()),
-        Ok((s, _)) => Err(format!("git {} failed (status {s})", args[0])),
+    match super::capture_argv_env(sh, &argv, &[(b"GIT_TERMINAL_PROMPT", b"0")], super::Stderr::Inherit) {
+        Ok((0, out, _)) => Ok(out),
+        Ok((s, _, _)) if s == 128 + libc::SIGINT => Err("interrupted".into()),
+        Ok((s, _, _)) => Err(format!("git {} failed (status {s})", String::from_utf8_lossy(args[0]))),
         Err(e) => Err(e.into()),
+    }
+}
+
+fn git(sh: &mut Shell, dir: &[u8], args: &[&str]) -> Result<Vec<u8>, String> {
+    let bytes: Vec<&[u8]> = args.iter().map(|a| a.as_bytes()).collect();
+    git_bytes(sh, dir, &bytes)
+}
+
+/// Exclusive `flock` on a bare repo's lock file so concurrent `plugin sync`,
+/// `plugin fetch` and `auto-fetch` cannot race on `FETCH_HEAD`.
+struct RepoLock(i32);
+
+impl RepoLock {
+    fn acquire(dir: &[u8]) -> Option<RepoLock> {
+        let lock = [dir, b"/.luish.lock"].concat();
+        let fd = sys::open(&lock, libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o600).ok()?;
+        loop {
+            // SAFETY: blocking flock on an fd we own.
+            if unsafe { libc::flock(fd, libc::LOCK_EX) } == 0 {
+                return Some(RepoLock(fd));
+            }
+            if sys::errno() != libc::EINTR {
+                sys::close(fd);
+                return None;
+            }
+        }
+    }
+}
+
+impl Drop for RepoLock {
+    fn drop(&mut self) {
+        sys::close(self.0);
     }
 }
 
@@ -121,7 +181,10 @@ fn refspec(at: &GitRef) -> String {
 /// (`X.Y`), with its commit: of the tags `vX.Y` and `vX.Y.N` (only digits),
 /// the newest whose `X.Y` isn't newer than `minor`.
 pub fn release_tag(sh: &mut Shell, url: &str, minor: &str) -> Result<(String, String), String> {
-    let out = git(sh, b"/", &["ls-remote", "--tags", url, "refs/tags/v*"])?;
+    if !valid_url(url) {
+        return Err(format!("bad git URL {url:?}"));
+    }
+    let out = git(sh, b"/", &["ls-remote", "--tags", "--", url, "refs/tags/v*"])?;
     newest_release(&String::from_utf8_lossy(&out), minor).ok_or_else(|| {
         format!("no release for luish {minor} at {url} (a tag v{minor} or v{minor}.N, or for an older luish)")
     })
@@ -175,12 +238,16 @@ fn concrete(sh: &mut Shell, url: &str, at: &GitRef) -> Result<GitRef, String> {
 /// Fetches the newest commit of `at` (a branch, a tag, a release, `HEAD`) from `url`,
 /// and gives its hash.
 pub fn resolve(sh: &mut Shell, url: &str, at: &GitRef) -> Result<String, String> {
+    if !valid_url(url) {
+        return Err(format!("bad git URL {url:?}"));
+    }
     let at = &concrete(sh, url, at)?;
     let dir = repository(sh, url)?;
+    let _lock = RepoLock::acquire(&dir);
     git(
         sh,
         &dir,
-        &["fetch", "-q", "--no-tags", "--depth", "1", url, &refspec(at)],
+        &["fetch", "-q", "--no-tags", "--depth", "1", "--", url, &refspec(at)],
     )?;
     let out = git(sh, &dir, &["rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}"])?;
     let commit = String::from_utf8_lossy(&out).trim().to_string();
@@ -193,12 +260,15 @@ pub fn resolve(sh: &mut Shell, url: &str, at: &GitRef) -> Result<String, String>
 /// The newest commit of `at` (a branch, a tag, a release, `HEAD`) at `url`, from `git
 /// ls-remote`, which neither fetches nor needs the bare repository.
 pub fn remote_commit(sh: &mut Shell, url: &str, at: &GitRef) -> Result<String, String> {
+    if !valid_url(url) {
+        return Err(format!("bad git URL {url:?}"));
+    }
     if let GitRef::Release(minor) = at {
         return Ok(release_tag(sh, url, minor)?.1);
     }
     let name = refspec(at);
     let peeled = format!("{name}^{{}}");
-    let out = git(sh, b"/", &["ls-remote", url, &name, &peeled])?;
+    let out = git(sh, b"/", &["ls-remote", "--", url, &name, &peeled])?;
     let out = String::from_utf8_lossy(&out);
     let find = |want: &str| {
         out.lines().find_map(|l| match l.split_once('\t') {
@@ -225,15 +295,23 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
     if sys::is_dir(&dest) {
         return Ok(());
     }
+    if !valid_url(url) {
+        return Err(format!("bad git URL {url:?}"));
+    }
     let dir = repository(sh, url)?;
+    let _lock = RepoLock::acquire(&dir);
     let object = format!("{commit}^{{commit}}");
     // Not `cat-file -e`, which prints an error for a missing commit.
     let have = |sh: &mut Shell| git(sh, &dir, &["rev-parse", "-q", "--verify", &object]).is_ok();
     if !have(sh) {
-        let fetched = git(sh, &dir, &["fetch", "-q", "--no-tags", "--depth", "1", url, commit]);
+        let fetched = git(
+            sh,
+            &dir,
+            &["fetch", "-q", "--no-tags", "--depth", "1", "--", url, commit],
+        );
         if fetched.is_err() || !have(sh) {
             let at = concrete(sh, url, at)?;
-            git(sh, &dir, &["fetch", "-q", "--no-tags", url, &refspec(&at)])?;
+            git(sh, &dir, &["fetch", "-q", "--no-tags", "--", url, &refspec(&at)])?;
         }
         if !have(sh) {
             return Err(format!("{url} has no commit {commit}"));
@@ -255,18 +333,22 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
         let _ = std::fs::write(to_path(&readme), DATA_README);
     }
     let tar = [tmp.as_slice(), b"/.archive.tar"].concat();
-    let r = git(
+    let r = git_bytes(
         sh,
         &dir,
-        &["archive", "--format=tar", "-o", &String::from_utf8_lossy(&tar), commit],
+        &[b"archive", b"--format=tar", b"-o", &tar, commit.as_bytes(), b"--"],
     )
     .and_then(|_| {
-        let mut script = b"command tar -x -f ".to_vec();
-        script.extend(shell_quote(&tar));
-        script.extend_from_slice(b" -C ");
-        script.extend(shell_quote(&tmp));
-        match super::capture(sh, &script) {
-            Ok((0, _)) => Ok(()),
+        let argv = [
+            b"tar".to_vec(),
+            b"-x".to_vec(),
+            b"-f".to_vec(),
+            tar.clone(),
+            b"-C".to_vec(),
+            tmp.clone(),
+        ];
+        match super::capture_argv_env(sh, &argv, &[], super::Stderr::Inherit) {
+            Ok((0, _, _)) => Ok(()),
             _ => Err(format!("cannot extract {commit} of {url}")),
         }
     })
@@ -290,7 +372,7 @@ fn show(p: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_hash, newest_release, repo_key};
+    use super::{is_hash, newest_release, repo_key, valid_ref, valid_subdir, valid_url};
 
     #[test]
     fn keys() {
@@ -328,5 +410,33 @@ mod tests {
         assert!(is_hash("0123456789abcdef0123456789abcdef01234567"));
         assert!(!is_hash("0123456789ABCDEF0123456789abcdef01234567"));
         assert!(!is_hash("abc"));
+    }
+
+    #[test]
+    fn validation() {
+        assert!(valid_url("https://github.com/luispedro/luish.git"));
+        assert!(valid_url("git@github.com:luispedro/luish.git"));
+        assert!(valid_url("file:///tmp/repo"));
+        assert!(!valid_url(""));
+        assert!(!valid_url("--upload-pack=sh://x"));
+        assert!(!valid_url("ext::sh -c id"));
+        assert!(!valid_url("fd::3"));
+        assert!(!valid_url("https://a\nb"));
+
+        assert!(valid_ref("main"));
+        assert!(valid_ref("v0.8.0"));
+        assert!(valid_ref("feature/foo-1"));
+        assert!(!valid_ref(""));
+        assert!(!valid_ref("-flag"));
+        assert!(!valid_ref("a:refs/heads/b"));
+        assert!(!valid_ref("a..b"));
+        assert!(!valid_ref("a@{0}"));
+
+        assert!(valid_subdir("plugins/git"));
+        assert!(!valid_subdir(""));
+        assert!(!valid_subdir("/etc"));
+        assert!(!valid_subdir("../escape"));
+        assert!(!valid_subdir("a/../b"));
+        assert!(!valid_subdir("a//b"));
     }
 }

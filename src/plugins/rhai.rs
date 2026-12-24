@@ -138,17 +138,46 @@ pub(super) fn error<T>(msg: impl Into<String>) -> RhaiResult<T> {
     Err(msg.into().into())
 }
 
+struct EnterGuard {
+    prev_sh: *mut Shell,
+    prev_id: u32,
+}
+
+impl Drop for EnterGuard {
+    fn drop(&mut self) {
+        SHELL.set(self.prev_sh);
+        CURRENT.set(self.prev_id);
+    }
+}
+
+struct ShellGuard(*mut Shell);
+
+impl Drop for ShellGuard {
+    fn drop(&mut self) {
+        SHELL.set(self.0);
+    }
+}
+
+/// Clears thread-local Rhai bridge state in a forked subshell child so it
+/// does not inherit the parent's `SHELL` pointer, plugin id, or deadline.
+pub(super) fn reset_child() {
+    SHELL.set(std::ptr::null_mut());
+    CURRENT.set(0);
+    DEADLINE.set(None);
+    IMPORTING.with(|s| s.borrow_mut().clear());
+}
+
 /// Runs `f`, which calls into Rhai for plugin `id`, with the shell
 /// available to the `sh` functions. Returns `Err` if the shell must exit.
 fn enter<R>(sh: &mut Shell, id: u32, f: impl FnOnce() -> R) -> Result<R, Flow> {
     let prev_sh = SHELL.replace(sh as *mut Shell);
     let prev_id = CURRENT.replace(id);
+    let guard = EnterGuard { prev_sh, prev_id };
     // Only the outermost call is measured, so that a nested one (through
     // `sh::run`) isn't reported twice.
     let rss = prev_sh.is_null().then(sys::max_rss);
     let r = f();
-    SHELL.set(prev_sh);
-    CURRENT.set(prev_id);
+    drop(guard);
     if let Some(before) = rss {
         let after = sys::max_rss();
         if after.saturating_sub(before) > MEMORY_WARNING {
@@ -172,12 +201,14 @@ fn enter<R>(sh: &mut Shell, id: u32, f: impl FnOnce() -> R) -> Result<R, Flow> {
 
 /// Gives an `sh` function the shell.
 pub(super) fn with_shell<R>(f: impl FnOnce(&mut Shell) -> RhaiResult<R>) -> RhaiResult<R> {
-    let p = SHELL.get();
+    let p = SHELL.replace(std::ptr::null_mut());
     if p.is_null() {
         return error("the shell is not available here");
     }
+    let _guard = ShellGuard(p);
     // SAFETY: `enter` set the pointer from a `&mut Shell` that its caller
-    // doesn't use until the call into Rhai returns, and resets it after.
+    // doesn't use until the call into Rhai returns; `SHELL` is nulled while
+    // `f` runs (and restored on drop) so direct re-entry cannot alias `&mut Shell`.
     f(unsafe { &mut *p })
 }
 

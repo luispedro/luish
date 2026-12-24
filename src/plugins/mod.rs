@@ -661,6 +661,9 @@ fn is_plugin_dir(dir: &[u8]) -> bool {
 /// The plugin `name` in the collection `dir` (such as the plugin
 /// directory): the first of `NAME.rhai`, `NAME.lsh` and `NAME/`.
 fn find_in(dir: &[u8], name: &[u8]) -> Option<Found> {
+    if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') || name.contains(&0) {
+        return None;
+    }
     let p = [dir, b"/", name].concat();
     let rhai = [p.as_slice(), b".rhai"].concat();
     let lsh = [p.as_slice(), b".lsh"].concat();
@@ -912,7 +915,7 @@ fn load_found(
             );
             return Ok(1);
         }
-        let dir = abs[..abs.iter().rposition(|&c| c == b'/').unwrap_or(0).max(1)].to_vec();
+        let dir = abs[..abs.iter().rposition(|&c| c == b'/').unwrap_or(0).max(1).min(abs.len())].to_vec();
         let (rhai, init) = match found.kind {
             Kind::Lsh => (None, Some(abs.clone())),
             _ => (Some((path, abs.clone())), None),
@@ -1056,9 +1059,9 @@ fn capture(sh: &mut Shell, script: &[u8]) -> Result<(i32, Vec<u8>), &'static str
         }
     };
     if pid == 0 {
+        rhai::reset_child();
         sys::close(r);
-        let _ = sys::dup2(w, 1);
-        sys::close(w);
+        let _ = sys::dup_to_stdio(w, 1);
         let res = sh.run_string(script);
         sh.child_exit(res);
     }
@@ -1082,12 +1085,17 @@ enum Stderr {
 }
 
 #[cfg(feature = "plugins")]
-/// Runs the program `argv[0]` (a file, found in `PATH` if its name has no
-/// `/`: never a function or a built-in) with the arguments `argv[1..]`, its
-/// standard input from /dev/null, and returns its status, its output, and
-/// its standard error if `stderr` is [`Stderr::Return`] (else empty). No
-/// word is parsed as shell code.
 fn capture_argv(sh: &mut Shell, argv: &[Vec<u8>], stderr: Stderr) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
+    capture_argv_env(sh, argv, &[], stderr)
+}
+
+#[cfg(feature = "plugins")]
+fn capture_argv_env(
+    sh: &mut Shell,
+    argv: &[Vec<u8>],
+    extra_env: &[(&[u8], &[u8])],
+    stderr: Stderr,
+) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
     use crate::sys;
     let Ok((r, w)) = sys::pipe() else {
         return Err("cannot create a pipe");
@@ -1113,18 +1121,16 @@ fn capture_argv(sh: &mut Shell, argv: &[Vec<u8>], stderr: Stderr) -> Result<(i32
         }
     };
     if pid == 0 {
+        rhai::reset_child();
         sys::close(r);
         if let Ok(fd) = sys::open(b"/dev/null", libc::O_RDONLY, 0) {
-            let _ = sys::dup2(fd, 0);
-            sys::close(fd);
+            let _ = sys::dup_to_stdio(fd, 0);
         }
-        let _ = sys::dup2(w, 1);
-        sys::close(w);
+        let _ = sys::dup_to_stdio(w, 1);
         match (stderr, err_pipe) {
             (Stderr::Discard, _) => {
                 if let Ok(fd) = sys::open(b"/dev/null", libc::O_WRONLY, 0) {
-                    let _ = sys::dup2(fd, 2);
-                    sys::close(fd);
+                    let _ = sys::dup_to_stdio(fd, 2);
                 }
             }
             (Stderr::Merge, _) => {
@@ -1132,12 +1138,24 @@ fn capture_argv(sh: &mut Shell, argv: &[Vec<u8>], stderr: Stderr) -> Result<(i32
             }
             (Stderr::Return, Some((er, ew))) => {
                 sys::close(er);
-                let _ = sys::dup2(ew, 2);
-                sys::close(ew);
+                let _ = sys::dup_to_stdio(ew, 2);
             }
             _ => {}
         }
-        sh.exec_argv(argv, None);
+        if extra_env.is_empty() {
+            sh.exec_argv(argv, None);
+        } else {
+            let mut env = sh.vars.environ();
+            for &(k, v) in extra_env {
+                let prefix = [k, b"="].concat();
+                env.retain(|e| !e.as_bytes().starts_with(&prefix));
+                let entry = [k, b"=", v].concat();
+                if let Ok(c) = std::ffi::CString::new(entry) {
+                    env.push(c);
+                }
+            }
+            sh.exec_named(&argv[0], argv, None, &env);
+        }
     }
     sys::close(w);
     let mut fds = vec![r];

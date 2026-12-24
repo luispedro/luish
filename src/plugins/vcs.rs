@@ -10,10 +10,35 @@
 use rhai::{Dynamic, Map, Module};
 
 use super::bytes::to_str;
-use super::fs::{join, parent, read, start_dir};
+use super::fs::{join, parent, start_dir};
 use super::rhai::{RhaiResult, error, with_shell};
 use crate::builtins::cd::canonicalize;
 use crate::sys;
+
+/// Reads a regular file up to `limit` bytes without blocking on FIFOs.
+fn read_small(path: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let fd = sys::open(path, libc::O_RDONLY | libc::O_NONBLOCK, 0).ok()?;
+    let st = sys::fstat(fd);
+    if !st.is_some_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG) {
+        sys::close(fd);
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    while out.len() < limit {
+        let want = (limit - out.len()).min(buf.len());
+        match sys::read(fd, &mut buf[..want], false) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(_) => {
+                sys::close(fd);
+                return None;
+            }
+        }
+    }
+    sys::close(fd);
+    Some(out)
+}
 
 /// A git repository, found from a directory in its work tree.
 struct Repo {
@@ -51,7 +76,7 @@ fn git_dir_in(dir: &[u8]) -> Option<Vec<u8>> {
     let gd = match st.st_mode & libc::S_IFMT {
         libc::S_IFDIR => dot_git,
         libc::S_IFREG => {
-            let text = read(&dot_git)?;
+            let text = read_small(&dot_git, 4096)?;
             let target = trim(text.strip_prefix(b"gitdir:")?).trim_ascii_start();
             relative_to(dir, target)
         }
@@ -65,7 +90,7 @@ fn find(dir: &[u8]) -> Option<Repo> {
     let mut d = dir.to_vec();
     loop {
         if let Some(git_dir) = git_dir_in(&d) {
-            let common_dir = match read(&join(&git_dir, b"commondir")) {
+            let common_dir = match read_small(&join(&git_dir, b"commondir"), 4096) {
                 Some(c) => relative_to(&git_dir, trim(&c)),
                 None => git_dir.clone(),
             };
@@ -94,7 +119,7 @@ impl Repo {
 
     /// The first line of a file in the git directory.
     fn line(&self, name: &[u8]) -> Option<Vec<u8>> {
-        let text = read(&self.file(name))?;
+        let text = read_small(&self.file(name), 4096)?;
         let first = text.split(|&c| c == b'\n').next().unwrap_or_default();
         Some(trim(first).to_vec())
     }
@@ -104,6 +129,13 @@ impl Repo {
     fn resolve(&self, name: &[u8]) -> Option<Vec<u8>> {
         let mut name = name.to_vec();
         for _ in 0..5 {
+            if name.is_empty()
+                || name.first() == Some(&b'/')
+                || name.contains(&0)
+                || name.split(|&c| c == b'/').any(|c| c == b"..")
+            {
+                return None;
+            }
             // Refs other than those under `refs/` (`HEAD`, `MERGE_HEAD`) and
             // `refs/bisect` belong to a worktree; the others are shared.
             let dir = if name.starts_with(b"refs/") && !name.starts_with(b"refs/bisect/") {
@@ -111,7 +143,7 @@ impl Repo {
             } else {
                 &self.git_dir
             };
-            let Some(text) = read(&join(dir, &name)) else {
+            let Some(text) = read_small(&join(dir, &name), 4096) else {
                 return self.packed(&name);
             };
             let text = trim(&text);
@@ -125,7 +157,7 @@ impl Repo {
 
     /// A ref in `packed-refs`.
     fn packed(&self, name: &[u8]) -> Option<Vec<u8>> {
-        let text = read(&join(&self.common_dir, b"packed-refs"))?;
+        let text = read_small(&join(&self.common_dir, b"packed-refs"), 4 << 20)?;
         text.split(|&c| c == b'\n').find_map(|line| {
             let (hash, r) = line.split_at(line.iter().position(|&c| c == b' ')?);
             (&r[1..] == name).then(|| hash.to_vec())
@@ -179,7 +211,7 @@ impl Repo {
     }
 
     fn stashes(&self) -> i64 {
-        read(&join(&self.common_dir, b"logs/refs/stash"))
+        read_small(&join(&self.common_dir, b"logs/refs/stash"), 4 << 20)
             .map_or(0, |t| t.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count() as i64)
     }
 }
@@ -206,12 +238,19 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
         };
         if pid == 0 {
             sys::close(r);
-            let _ = sys::dup2(w, 1);
-            sys::close(w);
+            let _ = sys::dup_to_stdio(w, 1);
             if let Ok(null) = sys::open(b"/dev/null", libc::O_RDWR, 0) {
-                let _ = sys::dup2(null, 0);
-                let _ = sys::dup2(null, 2);
-                sys::close(null);
+                if null != 0 {
+                    let _ = sys::dup2(null, 0);
+                }
+                if null != 2 {
+                    let _ = sys::dup2(null, 2);
+                }
+                if null != 0 && null != 2 {
+                    sys::close(null);
+                } else {
+                    let _ = sys::dup_to_stdio(null, null);
+                }
             }
             let _ = sh.with_command_path(b"git", None, |_, path| Err::<(), i32>(sys::execve(path, &argv, &env)));
             sys::exit(127);
