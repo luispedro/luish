@@ -216,6 +216,9 @@ impl Test<'_> {
     }
 
     fn not_expr(&mut self, n: Tok) -> TResult {
+        if !crate::stack::ok() {
+            return Err(crate::stack::TOO_DEEP.into());
+        }
         if n != Tok::Not {
             return self.primary(n);
         }
@@ -227,6 +230,9 @@ impl Test<'_> {
     }
 
     fn primary(&mut self, n: Tok) -> TResult {
+        if !crate::stack::ok() {
+            return Err(crate::stack::TOO_DEEP.into());
+        }
         match n {
             Tok::Eoi => return Ok(false),
             Tok::LParen => {

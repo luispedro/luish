@@ -140,8 +140,16 @@ impl Reader<'_> {
         if neg {
             self.i += 1;
         }
-        let n = self.number()? as i64;
-        Ok(if neg { -n } else { n })
+        let n = self.number()?;
+        if neg {
+            if n == (i64::MAX as u64) + 1 {
+                Ok(i64::MIN)
+            } else {
+                i64::try_from(n).map(|v| -v).map_err(|_| "number expected".to_string())
+            }
+        } else {
+            i64::try_from(n).map_err(|_| "number expected".to_string())
+        }
     }
 
     /// An optional `-` or `+` then a number: `-n` means less than `n`, `+n`
@@ -494,12 +502,12 @@ fn numeric_cmp(a: &[u8], b: &[u8]) -> Ordering {
         if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
             let run = |s: &[u8], k: usize| k + s[k..].iter().take_while(|c| c.is_ascii_digit()).count();
             let (ei, ej) = (run(a, i), run(b, j));
-            let trim = |s: &[u8]| {
+            fn trim(s: &[u8]) -> &[u8] {
                 let z = s.iter().take_while(|&&c| c == b'0').count();
-                s[z..].to_vec()
-            };
+                &s[z..]
+            }
             let (x, y) = (trim(&a[i..ei]), trim(&b[j..ej]));
-            let o = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
+            let o = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
             if o != Ordering::Equal {
                 return o;
             }
@@ -597,7 +605,9 @@ impl File {
             TestKind::Dev(d) => st.st_dev == d,
             TestKind::Links(cmp, n) => cmp.holds(st.st_nlink, n),
             TestKind::Size(unit, cmp, n) => cmp.holds((st.st_size as u64).div_ceil(unit), n),
-            TestKind::Age(time, unit, cmp, n) => cmp.holds((now - time_of(st, time)).max(0) as u64 / unit, n),
+            TestKind::Age(time, unit, cmp, n) => {
+                cmp.holds(now.saturating_sub(time_of(st, time)).max(0) as u64 / unit, n)
+            }
         };
         hit != t.negated
     }
@@ -652,6 +662,11 @@ mod tests {
         assert!(parse("oz").is_err());
         assert!(parse(":z").is_err());
         assert!(parse("[1").is_err());
+        assert_eq!(
+            parse("[-9223372036854775808]").unwrap().range,
+            Some((i64::MIN, i64::MIN))
+        );
+        assert!(parse("[18446744073709551615]").is_err());
     }
 
     #[test]

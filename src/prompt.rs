@@ -138,6 +138,9 @@ impl<'a> Expander<'a> {
     /// Expands up to the end of the string, or up to `end` (which is
     /// consumed): a group of `%(...)`.
     fn group(&mut self, end: Option<u8>) -> Vec<Part> {
+        if !crate::stack::ok() {
+            return Vec::new();
+        }
         let mut parts = Vec::new();
         let mut trunc: Option<Trunc> = None;
         while let Some(c) = self.next() {

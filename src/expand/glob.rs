@@ -170,14 +170,22 @@ struct Globber {
 
 impl Globber {
     fn expand(&mut self, prefix: Vec<u8>, comps: &[&[XChar]], matched: bool) {
-        let Some((comp, rest)) = comps.split_first() else {
+        if !crate::stack::ok() || crate::signals::is_pending(libc::SIGINT) {
+            return;
+        }
+        let Some((comp, mut rest)) = comps.split_first() else {
             if !prefix.is_empty() && (!matched || sys::lstat(&prefix).is_some()) {
                 self.out.push(prefix);
             }
             return;
         };
         if self.opts.globstar && !rest.is_empty() && is_globstar(comp) {
-            let follow = comp.len() == 3;
+            let mut follow = comp.len() == 3;
+            // Collapse consecutive `**/` components to avoid exponential work.
+            while rest.len() > 1 && is_globstar(rest[0]) {
+                follow |= rest[0].len() == 3;
+                rest = &rest[1..];
+            }
             let mut seen = Vec::new();
             if follow && let Some(st) = sys::stat(if prefix.is_empty() { b"." } else { &prefix }) {
                 seen.push((st.st_dev, st.st_ino));
@@ -217,6 +225,9 @@ impl Globber {
     /// matches `rest` in each of them. `seen` holds the device and inode of
     /// the directories followed to get here, to stop at symbolic link loops.
     fn descend(&mut self, prefix: Vec<u8>, rest: &[&[XChar]], follow: bool, seen: &mut Vec<(u64, u64)>) {
+        if !crate::stack::ok() || crate::signals::is_pending(libc::SIGINT) {
+            return;
+        }
         let Some(mut entries) = sys::read_dir_typed(&prefix) else {
             return;
         };

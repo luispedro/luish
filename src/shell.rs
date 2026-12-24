@@ -285,7 +285,7 @@ impl Shell {
     /// environment as under dash.
     pub fn bump_shlvl(&mut self, interactive: bool) {
         let level = match self.vars.get(b"SHLVL") {
-            Some(v) => crate::expand::arith::parse_number(v).unwrap_or(0) + 1,
+            Some(v) => crate::expand::arith::parse_number(v).unwrap_or(0).saturating_add(1),
             None if interactive => 1,
             None => return,
         };

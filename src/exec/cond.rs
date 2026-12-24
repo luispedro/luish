@@ -61,6 +61,9 @@ impl Shell {
     }
 
     fn cond(&mut self, e: &CondExpr, t: &mut Trace) -> CResult {
+        if !crate::stack::ok() {
+            return Err(self.fail(crate::stack::TOO_DEEP));
+        }
         match e {
             CondExpr::Not(a) => {
                 push(t, b"! ");

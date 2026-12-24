@@ -168,8 +168,9 @@ fn take_field<'a>(rest: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
     let after = after.strip_prefix(b" ")?;
     let nl = after.iter().position(|&c| c == b'\n')?;
     let len: usize = std::str::from_utf8(&after[..nl]).ok()?.parse().ok()?;
-    let value = after.get(nl + 1..nl + 1 + len)?;
-    *rest = after[nl + 1 + len..].strip_prefix(b"\n")?;
+    let end = (nl + 1).checked_add(len)?;
+    let value = after.get(nl + 1..end)?;
+    *rest = after[end..].strip_prefix(b"\n")?;
     Some((tag, value))
 }
 
@@ -1031,8 +1032,9 @@ fn put(out: &mut Vec<u8>, b: &[u8]) {
 fn take<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     let nl = rest.iter().position(|&c| c == b'\n')?;
     let len: usize = std::str::from_utf8(&rest[..nl]).ok()?.parse().ok()?;
-    let b = rest.get(nl + 1..nl + 1 + len)?;
-    *rest = &rest[nl + 1 + len..];
+    let end = (nl + 1).checked_add(len)?;
+    let b = rest.get(nl + 1..end)?;
+    *rest = &rest[end..];
     Some(b)
 }
 

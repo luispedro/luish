@@ -433,6 +433,9 @@ impl Parser {
     }
 
     fn parse_cond_not(&mut self) -> PResult<CondExpr> {
+        if !crate::stack::ok() {
+            return self.err(crate::stack::TOO_DEEP);
+        }
         self.skip_newlines()?;
         if self.peek_is_kw(b"!")? {
             self.next()?;

@@ -682,6 +682,9 @@ pub fn ulimit(sh: &mut Shell, argv: &[Vec<u8>]) -> ExecResult {
         );
         return Ok(2);
     }
+    if res == libc::RLIMIT_STACK && soft {
+        crate::stack::refresh_limit();
+    }
     Ok(0)
 }
 

@@ -258,10 +258,17 @@ pub fn replace(s: &[u8], pat: &[XChar], how: Replace, rep: &[u8]) -> Vec<u8> {
     let p = Pattern::new(pat);
     let n = s.len();
     let first = p.0.first();
+    let last = p.0.last();
     // The length of the longest match at `i`.
     let longest_at = |i: usize| {
         let could = i == n || elem_could_match(first, s[i]);
-        (could.then(|| p.lengths(n - i).rev().find(|&k| p.matches(&s[i..i + k])))).flatten()
+        could
+            .then(|| {
+                p.lengths(n - i)
+                    .rev()
+                    .find(|&k| (k == 0 || elem_could_match(last, s[i + k - 1])) && p.matches(&s[i..i + k]))
+            })
+            .flatten()
     };
     let mut out = Vec::with_capacity(n + rep.len());
     match how {

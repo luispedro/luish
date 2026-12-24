@@ -64,10 +64,10 @@ impl Right {
             return None;
         }
         let cols = sys::window_size(1).map_or(80, |(c, _)| if c == 0 { 80 } else { c });
-        let start = cols.checked_sub(self.indent + self.width)?;
+        let start = cols.checked_sub(self.indent.saturating_add(self.width))?;
         let (row, _) = menu::position(prompt, cols);
         let (end_row, end) = menu::position(&[prompt, line].concat(), cols);
-        if end_row != row || end + self.hint.get() >= start {
+        if end_row != row || end.saturating_add(self.hint.get()) >= start {
             return None;
         }
         let mut s = String::with_capacity(self.text.len() + 12);

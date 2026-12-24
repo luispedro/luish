@@ -272,6 +272,22 @@ fn other_plugin(name: &str, pos: Position) -> RhaiResult<Vec<u8>> {
     }
 }
 
+thread_local! {
+    /// Modules currently being evaluated by [`Resolver::resolve`], to catch
+    /// cyclic `import`s before they overflow the stack.
+    static IMPORTING: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+
+struct ImportGuard;
+
+impl Drop for ImportGuard {
+    fn drop(&mut self) {
+        IMPORTING.with(|s| {
+            s.borrow_mut().pop();
+        });
+    }
+}
+
 /// Resolves `import "NAME"` to `NAME.rhai` in the directory of the file
 /// that does the import (or an absolute path, or `@SOURCE/PATH/MODULE`,
 /// in another plugin). That file is the source of the code running
@@ -300,12 +316,17 @@ impl ModuleResolver for Resolver {
             return Ok(m);
         }
         let in_module = |e| Box::new(EvalAltResult::ErrorInModule(name.into(), e, pos));
+        if IMPORTING.with(|s| s.borrow().contains(&path)) {
+            return Err(in_module("cyclic import".into()));
+        }
         let text = match std::fs::read(std::ffi::OsStr::from_bytes(&path)) {
             Ok(t) => String::from_utf8(t).map_err(|_| in_module("not valid UTF-8".into()))?,
             Err(_) => return Err(EvalAltResult::ErrorModuleNotFound(name.into(), pos).into()),
         };
         let mut ast = engine.compile(&text).map_err(|e| in_module(e.into()))?;
         ast.set_source(to_str(&path));
+        IMPORTING.with(|s| s.borrow_mut().push(path.clone()));
+        let _guard = ImportGuard;
         let mut m = Module::eval_ast_as_new(Scope::new(), &ast, engine).map_err(in_module)?;
         // The source of calls to its functions (`m::f()`).
         m.set_id(to_str(&path));

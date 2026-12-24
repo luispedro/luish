@@ -46,17 +46,27 @@ pub fn expand<E>(w: &Word, text: &mut dyn FnMut(&Word) -> Result<Vec<u8>, E>) ->
         }
     }
     let mut changed = false;
-    let words = braces(atoms, text, &mut changed)?;
+    let Some(words) = braces(atoms, text, &mut changed)? else {
+        return Ok(None);
+    };
     Ok(changed.then(|| words.into_iter().map(to_word).collect()))
 }
 
+/// Maximum number of words a single brace expansion may produce.
+const MAX_BRACES: usize = 1 << 18;
+
 /// Expands the first brace expression of `atoms` (with the text after it),
 /// leaving the `{` of those that aren't one (`{a}`, `{x`) as they are.
+/// Returns `Ok(None)` if the expansion would exceed [`MAX_BRACES`] or the
+/// stack guard.
 fn braces<E>(
     mut atoms: Vec<Atom>,
     text: &mut dyn FnMut(&Word) -> Result<Vec<u8>, E>,
     changed: &mut bool,
-) -> Result<Vec<Vec<Atom>>, E> {
+) -> Result<Option<Vec<Vec<Atom>>>, E> {
+    if !crate::stack::ok() {
+        return Ok(None);
+    }
     let mut i = 0;
     while i < atoms.len() {
         if !is(&atoms[i], b'{') {
@@ -71,7 +81,13 @@ fn braces<E>(
         let alternatives = if items.len() > 1 {
             let mut alts = Vec::new();
             for item in items {
-                alts.extend(braces(item.to_vec(), text, changed)?);
+                let Some(sub) = braces(item.to_vec(), text, changed)? else {
+                    return Ok(None);
+                };
+                if alts.len().saturating_add(sub.len()) > MAX_BRACES {
+                    return Ok(None);
+                }
+                alts.extend(sub);
             }
             alts
         } else {
@@ -92,17 +108,22 @@ fn braces<E>(
             }
         };
         *changed = true;
-        let tails = braces(atoms[close + 1..].to_vec(), text, changed)?;
+        let Some(tails) = braces(atoms[close + 1..].to_vec(), text, changed)? else {
+            return Ok(None);
+        };
+        let Some(total) = alternatives.len().checked_mul(tails.len()).filter(|&n| n <= MAX_BRACES) else {
+            return Ok(None);
+        };
         let prefix = &atoms[..i];
-        let mut out = Vec::with_capacity(alternatives.len() * tails.len());
+        let mut out = Vec::with_capacity(total);
         for a in &alternatives {
             for t in &tails {
                 out.push([prefix, a, t].concat());
             }
         }
-        return Ok(out);
+        return Ok(Some(out));
     }
-    Ok(vec![atoms])
+    Ok(Some(vec![atoms]))
 }
 
 /// The index of the `}` that closes the `{` at `open`.
@@ -212,6 +233,10 @@ fn items(values: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
     };
     let (x, y) = (&values[0], &values[1]);
     if let (Some(a), Some(b)) = (integer(x), integer(y)) {
+        let count = (b as i128 - a as i128).unsigned_abs() / step as u128 + 1;
+        if count > MAX_BRACES as u128 {
+            return None;
+        }
         let width = if padded(x) || padded(y) {
             x.len().max(y.len())
         } else {
@@ -220,6 +245,10 @@ fn items(values: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
         return Some(range(a, b, step).map(|n| pad(n, width)).collect());
     }
     let (a, b) = (character(x)?, character(y)?);
+    let count = (b as i64 - a as i64).unsigned_abs() / step + 1;
+    if count > MAX_BRACES as u64 {
+        return None;
+    }
     let chars = range(a as i64, b as i64, step).filter_map(|n| char::from_u32(n as u32));
     Some(chars.map(|c| c.to_string().into_bytes()).collect())
 }
@@ -433,5 +462,11 @@ mod tests {
             ]
         );
         assert_eq!(calls, 2);
+        // Oversized sequence and exponential products are bounded safely.
+        let mut noop = |_: &Word| -> Result<Vec<u8>, ()> { Ok(Vec::new()) };
+        let huge = Word(vec![WordPart::Literal(b"{1..1000000000}".to_vec())].into());
+        assert!(expand(&huge, &mut noop).unwrap().is_none());
+        let expo = Word(vec![WordPart::Literal(b"{a,b}".repeat(64))].into());
+        assert!(expand(&expo, &mut noop).unwrap().is_none());
     }
 }

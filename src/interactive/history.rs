@@ -309,7 +309,7 @@ impl ShellHistory {
         if locked.append(&mut self.file, &out, end - start) {
             self.saved = end;
         }
-        if self.file.count > save.limit + save.limit / 5 {
+        if self.file.count > save.limit.saturating_add(save.limit / 5) {
             locked.trim(&mut self.file, save.limit, save.no_dups);
         }
     }

@@ -125,7 +125,7 @@ pub fn decode_lines(text: &[u8]) -> Option<Vec<u32>> {
     let mut prev = 0i64;
     text.split(|&c| c == b',')
         .map(|d| {
-            prev += std::str::from_utf8(d).ok()?.parse::<i64>().ok()?;
+            prev = prev.checked_add(std::str::from_utf8(d).ok()?.parse::<i64>().ok()?)?;
             u32::try_from(prev).ok()
         })
         .collect()

@@ -315,6 +315,9 @@ impl<'a> Arith<'a> {
     }
 
     fn conditional(&mut self) -> Result<i64, String> {
+        if !crate::stack::ok() {
+            return Err(crate::stack::TOO_DEEP.into());
+        }
         let c = self.binary(1)?;
         if !self.eat(Op::Quest) {
             return Ok(c);
@@ -340,6 +343,9 @@ impl<'a> Arith<'a> {
     }
 
     fn binary(&mut self, min_prec: u8) -> Result<i64, String> {
+        if !crate::stack::ok() {
+            return Err(crate::stack::TOO_DEEP.into());
+        }
         let mut lhs = self.unary()?;
         while let Some((Op::Bin(op), len)) = self.peek_op() {
             let prec = op.prec();

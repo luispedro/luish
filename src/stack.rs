@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// The address of a local of `main`: the stack's base, near enough.
 static BASE: AtomicUsize = AtomicUsize::new(0);
 
+/// Cached stack limit (`RLIMIT_STACK`), updated at startup and on `ulimit -s`.
+static LIMIT: AtomicUsize = AtomicUsize::new(UNLIMITED);
+
 /// How many shell functions can be running at once: the next call is an
 /// error, as in Debian's dash (its patch for Debian bug 579815).
 pub const MAX_FUNC_DEPTH: usize = 1000;
@@ -19,22 +22,25 @@ pub const MAX_FUNC_DEPTH: usize = 1000;
 /// The error when the guard stops something.
 pub const TOO_DEEP: &str = "nested too deeply";
 
-/// Stack use below this is never checked against the limit, so that shells
-/// that don't nest deeply make no system call for it.
-const UNCHECKED: usize = 1 << 20;
-
 /// Kept free below the guard, for the work between two checks.
 const MARGIN: usize = 256 << 10;
 
 /// The limit when the stack's size is unlimited.
 const UNLIMITED: usize = 1 << 30;
 
-/// Records the stack's base. Called first thing in `main` (so never in unit
-/// tests, where `ok()` is always true).
+/// Records the stack's base and current limit. Called first thing in `main`
+/// (so never in unit tests, where `BASE` is 0 and `ok()` is always true).
 #[cfg_attr(test, allow(dead_code))]
 pub fn init() {
     let marker = 0u8;
     BASE.store(std::ptr::addr_of!(marker) as usize, Ordering::Relaxed);
+    refresh_limit();
+}
+
+/// Refreshes the cached stack limit from `RLIMIT_STACK`. Called at startup
+/// and whenever `ulimit -s` changes the soft limit.
+pub fn refresh_limit() {
+    LIMIT.store(limit(), Ordering::Relaxed);
 }
 
 /// Whether there is stack left for another level of nesting. The stack
@@ -44,11 +50,10 @@ pub fn ok() -> bool {
     let marker = 0u8;
     let here = std::ptr::addr_of!(marker) as usize;
     let used = BASE.load(Ordering::Relaxed).saturating_sub(here);
-    used < UNCHECKED || used + MARGIN < limit()
+    used.saturating_add(MARGIN) < LIMIT.load(Ordering::Relaxed)
 }
 
-/// The stack's size limit (`ulimit -s`, which can change while the shell
-/// runs, so it is read each time).
+/// The stack's size limit (`ulimit -s`).
 #[cold]
 fn limit() -> usize {
     // SAFETY: getrlimit only writes the struct it is given.
@@ -56,5 +61,5 @@ fn limit() -> usize {
     if unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut rl) } != 0 || rl.rlim_cur == libc::RLIM_INFINITY {
         return UNLIMITED;
     }
-    (rl.rlim_cur as usize).min(UNLIMITED)
+    usize::try_from(rl.rlim_cur).unwrap_or(UNLIMITED).min(UNLIMITED)
 }

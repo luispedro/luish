@@ -218,6 +218,9 @@ impl Expr<'_> {
     }
 
     fn primary(&mut self) -> Option<i64> {
+        if !crate::stack::ok() {
+            return None;
+        }
         let a = self.args.get(self.pos)?;
         self.pos += 1;
         if a == b"(" {
