@@ -215,7 +215,8 @@ main() {
         base=https://github.com/$repo/releases/download/$version
     fi
     tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
+    staged=
+    trap 'rm -rf "$tmp" "${staged:-}"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
@@ -231,9 +232,11 @@ main() {
 
     # Replace any existing luish by renaming, so that running shells keep theirs.
     mkdir -p "$dir"
-    cp "$tmp/$name/luish" "$dir/.luish.new.$$"
-    chmod 755 "$dir/.luish.new.$$"
-    mv -f "$dir/.luish.new.$$" "$dir/luish"
+    staged=$dir/.luish.new.$$
+    cp "$tmp/$name/luish" "$staged"
+    chmod 755 "$staged"
+    mv -f "$staged" "$dir/luish"
+    staged=
     ok "installed $("$dir/luish" --version) ($libc build) as $dir/luish"
 
     setup_config "$dir/luish"
@@ -242,7 +245,7 @@ main() {
     *:"$dir":*) ;;
     *) warn "$dir is not in your PATH; add it in your shell's startup file: $(cmd "export PATH=\"$dir:\$PATH\"")" ;;
     esac
-    if ! grep -qx "$dir/luish" /etc/shells 2>/dev/null; then
+    if ! grep -Fxq "$dir/luish" /etc/shells 2>/dev/null; then
         say "to make luish your login shell:"
         say "  $(cmd "echo $dir/luish | sudo tee -a /etc/shells && chsh -s $dir/luish")"
     fi

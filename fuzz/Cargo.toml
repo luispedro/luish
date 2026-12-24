@@ -13,7 +13,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 libc = "0.2.189"
 nix = { version = "0.31.3", features = ["process", "signal", "fs", "term", "resource", "user", "dir", "poll"] }
-rustyline = "18.0.1"
+rustyline = { version = "18.0.1", features = ["buffer-redux"] }
 toml-span = { version = "0.7.1", default-features = false }
 unicode-width = "0.2"
 

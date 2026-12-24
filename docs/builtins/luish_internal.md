@@ -15,6 +15,7 @@ __luish_internal print-git-rev
 __luish_internal print-git-rev-short
 __luish_internal savestate
 __luish_internal style [arg...]
+__luish_internal vared [arg...]
 __luish_internal where [-a] [name...]
 ```
 
@@ -96,6 +97,9 @@ take names that scripts might use for something else.
 
 `style`
 : Show or change styles and colour schemes (see `help style`).
+
+`vared`
+: Edit a variable's value with the line editor (see `help vared`).
 
 `where`
 : Show where variables were set, while variable tracing is on (see

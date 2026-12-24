@@ -20,7 +20,8 @@ ordinary character. `readarray` is another name for it.
 `-d delim`
 : End each line at the first character of `delim` instead of at a newline.
   `-d ''` ends them at a NUL byte, as in
-  `find . -print0 | mapfile -t -d '' files`. Otherwise NUL bytes are dropped.
+  `mapfile -t -d '' files < <(find . -print0)`. Otherwise NUL bytes are
+  dropped.
 
 `-n count`
 : Read at most `count` lines (all of them if `count` is 0). The rest of the

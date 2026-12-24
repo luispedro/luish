@@ -370,6 +370,7 @@ impl Pty {
             let mut status = 0;
             // SAFETY: waiting for our own child.
             if unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) } == self.pid {
+                self.pid = -1;
                 return status;
             }
             assert!(start.elapsed() < TIMEOUT, "the shell didn't end after the hangup");
@@ -385,6 +386,7 @@ impl Pty {
             // SAFETY: waiting for our own child.
             let r = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
             if r == self.pid {
+                self.pid = -1;
                 assert!(libc::WIFEXITED(status), "shell did not exit normally: {status:#x}");
                 return libc::WEXITSTATUS(status);
             }
@@ -414,11 +416,16 @@ impl Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        // SAFETY: cleaning up our own child and fd.
+        // SAFETY: cleaning up our own child process group and fd.
         unsafe {
-            libc::kill(self.pid, libc::SIGKILL);
-            libc::waitpid(self.pid, std::ptr::null_mut(), 0);
-            libc::close(self.master);
+            if self.pid > 0 {
+                libc::kill(-self.pid, libc::SIGKILL);
+                libc::kill(self.pid, libc::SIGKILL);
+                libc::waitpid(self.pid, std::ptr::null_mut(), 0);
+            }
+            if self.master >= 0 {
+                libc::close(self.master);
+            }
         }
         if self.owns_dir {
             let _ = std::fs::remove_dir_all(&self.dir);

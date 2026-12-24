@@ -32,7 +32,7 @@ instead.
 | `;&`, `;\|` and `;;&` in `case` | Syntax errors | As in zsh and bash: after an arm's body, `;&` runs the next arm's body too (without trying its patterns), and `;\|` (zsh) or `;;&` (bash) goes on trying the patterns of the arms that follow |
 | `cmd &\|`, `cmd &!` | Syntax errors (`a &! b` is `a & ! b`) | As in zsh: `cmd` runs in the background and is disowned (see `help disown`). `a &! b` stays `a & ! b`, as in dash (zsh disowns `a` there too): `&!` disowns only where no command can follow it, such as at the end of a line, before `;;`, `}` or `fi`, or before a comment |
 | `exec -c`, `exec -a NAME`, `exec -l` | `-c`, `-a` or `-l` is the command (`not found`, status 127) | As in zsh and bash: run the command with an empty environment, with `NAME` as its `argv[0]`, or as a login shell (`-` before `argv[0]`). `-l` does nothing with `-a`, as in zsh (bash gives `-NAME`). An option without a command is an error, as in zsh (bash ignores it) |
-| `let` | Not a built-in (`not found`, status 127) | As in zsh: evaluates each argument as `$((...))`, with status 0 if the last value is non-zero and 1 if it is zero or on an error, which doesn't exit the shell. Arithmetic is on integers only, without zsh's floating point or comma operator |
+| `let` | Not a built-in (`not found`, status 127) | As in zsh: evaluates each argument as `$((...))`, with status 0 if the last value is non-zero and 1 if it is zero or on an error, which doesn't exit the shell. Arithmetic is on integers only, without zsh's floating point |
 | `noglob` | Not a built-in (`not found`, status 127) | As in zsh: `noglob cmd args` runs `cmd` without globbing the words of the command (see `help noglob`). It is recognised on the expanded first word, also after `builtin`, as in zsh |
 | `pushd`, `popd`, `dirs` | Not built-ins (`not found`, status 127) | As in zsh with its default options: `+n` and `-n` name entries of the stack (zsh's sh emulation sets `POSIX_CD`, which makes them directory names). `popd` with an argument other than `+n` or `-n` is an error with status 1 (zsh usually does nothing, with status 0) |
 | `setopt`, `unsetopt` | Not built-ins (`not found`, status 127) | As in zsh: set options by name (case and `_` don't matter, a `no` prefix inverts), dash's and luish's own (such as `prompt.percent`, whose zsh name `prompt_percent` also works). Without arguments they list the options that are on or off; zsh lists those that differ from their defaults |
@@ -148,10 +148,9 @@ Interactive use:
 - The state that `__luish_internal savestate` prints can be changed by aliases the shell reading it has already: a
   global alias there may be any word of it (the startup cache reads its own without aliases). Function bodies are
   safe, since their words that are aliases are quoted, apart from a `for` variable named like a global alias.
-- Completion skips filenames that are not valid UTF-8. Matching has no fuzzy matching and no ranking, and isn't
-  configurable. The menu has no groups (such as zsh's headings for commands, files and so on), no colours by file
-  type (`LS_COLORS`), no narrowing by typing, and no mouse. After Ctrl-C it stays on the screen above the next
-  prompt. Completion doesn't know about `**/` or glob qualifiers.
+- Completion skips filenames that are not valid UTF-8. Matching has no fuzzy matching and isn't configurable. The
+  menu has no `LS_COLORS` colours by file type (only directories and executables) and no mouse. Completion doesn't
+  know about `**/` or glob qualifiers.
 - Key bindings: only the emacs keymap can be changed (vi mode keeps the line editor's keys); there are no
   user-defined widgets (`zle -N`), numeric arguments aren't given to luish's own widgets, and some word kills don't
   go to the kill ring. After Ctrl-O the next line is filled with the entry, but the history position is the end of
@@ -162,8 +161,6 @@ Interactive use:
   `e`, `a`, `A`, `u` and `l`, and `EXTENDED_GLOB` patterns.
 - There is no `funcstack`, `funcfiletrace`, `functrace` or `funcsourcetrace` (zsh's, which its sh emulation lacks
   too); bash's `FUNCNAME`, `BASH_LINENO` and `BASH_SOURCE` have the same information.
-- In a function restored from the startup cache or a saved state, `LINENO` (and so `BASH_LINENO` and `caller` for
-  calls from it) counts lines of the restored text, not of the file the function was defined in.
 - The startup cache trusts its keys: a file's entry (with `startup.auto_cache`) depends on `PATH`, `HOME`, the files before it and the files it
   reads with `.`, and a `__luish_cache` block's only on what it lists. What else they read (other variables, files
   that commands read) isn't seen, other than by `check-cache`; see
