@@ -584,19 +584,32 @@ const MAX_DEPTH: usize = 8;
 /// sorted: its own ([`available_names`]), and those of its sub-collections
 /// (its directories that aren't plugins) as `SUB/NAME`.
 fn collection_names(dir: &[u8]) -> Vec<Vec<u8>> {
-    fn collect(dir: &[u8], prefix: &[u8], depth: usize, out: &mut Vec<Vec<u8>>) {
+    fn collect(dir: &[u8], prefix: &[u8], depth: usize, seen: &mut Vec<(u64, u64)>, out: &mut Vec<Vec<u8>>) {
+        if let Some(st) = crate::sys::stat(dir) {
+            let id = (st.st_dev, st.st_ino);
+            if seen.contains(&id) {
+                return;
+            }
+            seen.push(id);
+        }
         let own = available_names(dir);
         if depth < MAX_DEPTH {
             for n in crate::sys::read_dir(dir).unwrap_or_default() {
                 if !n.starts_with(b".") && is_collection(dir, &n) {
-                    collect(&[dir, b"/", &n].concat(), &[prefix, &n, b"/"].concat(), depth + 1, out);
+                    collect(
+                        &[dir, b"/", &n].concat(),
+                        &[prefix, &n, b"/"].concat(),
+                        depth + 1,
+                        seen,
+                        out,
+                    );
                 }
             }
         }
         out.extend(own.into_iter().map(|n| [prefix, &n].concat()));
     }
     let mut out = Vec::new();
-    collect(dir, b"", 0, &mut out);
+    collect(dir, b"", 0, &mut Vec::new(), &mut out);
     out.sort_unstable();
     out
 }

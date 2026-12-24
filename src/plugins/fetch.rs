@@ -354,6 +354,7 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
     })
     .and_then(|_| {
         let _ = std::fs::remove_file(to_path(&tar));
+        check_symlinks(&tmp).map_err(|bad| format!("{commit} of {url}: symlink outside repository: {bad}"))?;
         // Another shell may have got there first, which is as good.
         match std::fs::rename(to_path(&tmp), to_path(&dest)) {
             Err(_) if sys::is_dir(&dest) => Ok(()),
@@ -366,13 +367,56 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
     r
 }
 
+/// Rejects any symbolic link under `root` whose target escapes `root`
+/// (either lexically or after resolving intermediate symlinks).
+fn check_symlinks(root: &[u8]) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let canon_root = std::fs::canonicalize(to_path(root)).map_err(|e| e.to_string())?;
+    let canon_bytes = canon_root.as_os_str().as_bytes().to_vec();
+    let mut stack = vec![canon_root.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            let path = entry.path();
+            if ft.is_dir() {
+                stack.push(path);
+            } else if ft.is_symlink() {
+                let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                let tb = target.as_os_str().as_bytes();
+                let rel = path.strip_prefix(&canon_root).unwrap_or(&path);
+                let bad = || rel.to_string_lossy().into_owned();
+                if tb.starts_with(b"/") {
+                    return Err(bad());
+                }
+                let parent = path.parent().unwrap_or(&canon_root).as_os_str().as_bytes();
+                let joined = [parent, b"/", tb].concat();
+                let lex = crate::builtins::cd::canonicalize(&joined);
+                let inside = |p: &[u8]| {
+                    p == canon_bytes.as_slice()
+                        || (p.starts_with(&canon_bytes) && p.get(canon_bytes.len()) == Some(&b'/'))
+                };
+                if !inside(&lex) {
+                    return Err(bad());
+                }
+                if let Ok(real) = std::fs::canonicalize(&path)
+                    && !inside(real.as_os_str().as_bytes())
+                {
+                    return Err(bad());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn show(p: &[u8]) -> String {
     String::from_utf8_lossy(p).into_owned()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_hash, newest_release, repo_key, valid_ref, valid_subdir, valid_url};
+    use super::{check_symlinks, is_hash, newest_release, repo_key, valid_ref, valid_subdir, valid_url};
 
     #[test]
     fn keys() {
@@ -438,5 +482,26 @@ mod tests {
         assert!(!valid_subdir("../escape"));
         assert!(!valid_subdir("a/../b"));
         assert!(!valid_subdir("a//b"));
+    }
+
+    #[test]
+    fn symlink_confinement() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("luish-sym-test-{}", crate::sys::getpid()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("file"), b"ok").unwrap();
+        // Relative symlink inside the repo is allowed.
+        symlink("../file", base.join("sub/good")).unwrap();
+        assert!(check_symlinks(base.as_os_str().as_bytes()).is_ok());
+        // Escaping relative symlink is rejected.
+        symlink("../../etc/passwd", base.join("sub/escape")).unwrap();
+        assert!(check_symlinks(base.as_os_str().as_bytes()).is_err());
+        let _ = std::fs::remove_file(base.join("sub/escape"));
+        // Absolute symlink is rejected.
+        symlink("/etc/passwd", base.join("abs")).unwrap();
+        assert!(check_symlinks(base.as_os_str().as_bytes()).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

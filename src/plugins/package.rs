@@ -367,6 +367,9 @@ struct Reader<'a> {
     text: &'a str,
     /// The directory that relative paths are relative to.
     base: &'a [u8],
+    /// Whether `path = ...` local sources are allowed (false for manifests
+    /// inside git-fetched plugins).
+    allow_local: bool,
     problems: &'a mut Vec<Problem>,
 }
 
@@ -804,6 +807,13 @@ impl Reader<'_> {
             }
             _ => {
                 let (path, o) = get("path").unwrap_or_default();
+                if !self.allow_local {
+                    self.err(
+                        o,
+                        format!("{name}: path sources are not allowed in a git plugin's manifest"),
+                    );
+                    return None;
+                }
                 if !refs.is_empty() {
                     self.err(o, format!("{name}: branch, tag, rev and release need gh or git"));
                     return None;
@@ -902,6 +912,7 @@ fn parse_config(sh: &Shell, file: &[u8], bytes: &[u8], problems: &mut Vec<Proble
             file,
             text,
             base: parent(file),
+            allow_local: true,
             problems,
         };
         r.plugins(value)
@@ -924,7 +935,7 @@ struct Manifest {
 /// messages call `shown`. `library` must be a boolean (it is read by
 /// `is_library`); the manifest's other keys (such as `description`) are
 /// ignored.
-fn manifest(sh: &Shell, dir: &[u8], shown: &[u8], problems: &mut Vec<Problem>) -> Manifest {
+fn manifest(sh: &Shell, dir: &[u8], shown: &[u8], remote: bool, problems: &mut Vec<Problem>) -> Manifest {
     let file = [dir, b"/plugin.toml"].concat();
     let r = with_toml(&file, shown, |text, mut root| {
         let mut out = Vec::new();
@@ -936,6 +947,7 @@ fn manifest(sh: &Shell, dir: &[u8], shown: &[u8], problems: &mut Vec<Problem>) -
             file: shown,
             text,
             base: dir,
+            allow_local: !remote,
             problems,
         };
         if let Some(value) = root.remove("library")
@@ -1782,7 +1794,7 @@ impl<'a> Resolver<'a> {
             if !git {
                 self.manifests.push(file);
             }
-            let m = manifest(self.sh, &abs, &shown, &mut self.problems);
+            let m = manifest(self.sh, &abs, &shown, git, &mut self.problems);
             let sources = self.declare(name, m.available);
             self.stack.push(Resolving {
                 name: name.to_string(),
@@ -1967,7 +1979,7 @@ pub(super) fn given_options(
     opts: super::OptionArgs,
 ) -> Result<PluginOptions, String> {
     let decls = match found.kind {
-        Kind::Dir => manifest(sh, &found.path, &found.path, &mut Vec::new()).decls,
+        Kind::Dir => manifest(sh, &found.path, &found.path, false, &mut Vec::new()).decls,
         _ => Vec::new(),
     };
     let given: Vec<_> = opts.into_iter().map(|(k, v)| (k, Given::Text(v))).collect();
