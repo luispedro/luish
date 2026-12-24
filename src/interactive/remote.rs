@@ -92,7 +92,7 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
     });
     // Once the relay holds the keys that come, those on the pty are all
     // there is to take.
-    if !crate::remote::write_frame(fd, msg::HOLD, &[]) {
+    if !crate::remote::write_socket_frame(fd, msg::HOLD, &[]) {
         sh.exit(128 + libc::SIGHUP);
     }
     loop {
@@ -105,7 +105,7 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
     let mut e = Enc::default();
     encode_request(&mut e, &req, history.as_ref(), commands.as_deref(), &typeahead());
     sys::write_all(1, SYNC);
-    if !crate::remote::write_frame(fd, msg::REQUEST, &e.buf) {
+    if !crate::remote::write_socket_frame(fd, msg::REQUEST, &e.buf) {
         sh.exit(128 + libc::SIGHUP);
     }
     let line = {
@@ -129,7 +129,7 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
                     let tab = EDITOR.with_borrow(|e| Some(e.as_ref()?.helper()?.tab(&before, &after)));
                     let mut e = Enc::default();
                     encode_tab(&mut e, &tab.unwrap_or(Tab::Matches(before.len(), Matches::default())));
-                    crate::remote::write_frame(fd, msg::TAB_REPLY, &e.buf);
+                    crate::remote::write_socket_frame(fd, msg::TAB_REPLY, &e.buf);
                 }
                 msg::LOOKUP => {
                     let mut d = Dec::new(&f.data);
@@ -139,7 +139,7 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
                     let mut e = Enc::default();
                     e.u64(prompt).u8(q as u8).bytes(&path);
                     encode_found(&mut e, &super::highlight::look_up(q, &path));
-                    crate::remote::write_frame(fd, msg::LOOKUP_REPLY, &e.buf);
+                    crate::remote::write_socket_frame(fd, msg::LOOKUP_REPLY, &e.buf);
                 }
                 _ => {}
             }
@@ -212,6 +212,7 @@ pub fn client_line(
         Some(b) => Some(decode_list(&b)?),
         None => None,
     };
+    ESCAPE_HELD.set(false);
     // Those the pty got first, then the others.
     let mut typed = d.bytes()?;
     typed.extend(unsent(held_at));
@@ -237,6 +238,7 @@ pub fn client_line(
     });
     match ahead {
         Err(line) => {
+            ESCAPE_HELD.set(false);
             sys::write_all(1, req.prompt.as_bytes());
             sys::write_all(1, &line);
             return Some(LineReply::Text(line));
@@ -357,7 +359,15 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
         }
         loop {
             match link.reply(None) {
-                Some((msg::TAB_REPLY, data)) => return decode_tab(&mut Dec::new(&data)).unwrap_or_else(none),
+                Some((msg::TAB_REPLY, data)) => {
+                    let tab = decode_tab(&mut Dec::new(&data)).filter(|t| {
+                        let start = match t {
+                            Tab::Expand(s, _) | Tab::Matches(s, _) => *s,
+                        };
+                        start <= before.len() && std::str::from_utf8(before).is_ok_and(|s| s.is_char_boundary(start))
+                    });
+                    return tab.unwrap_or_else(none);
+                }
                 Some((msg::LOOKUP_REPLY, data)) => store_lookup(&data),
                 Some(_) => {}
                 None => return none(),

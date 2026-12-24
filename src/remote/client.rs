@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
 
 use super::escape::{self, Action, Escapes};
@@ -278,14 +278,14 @@ struct Image {
 /// checks runs (a build linked with a newer libc than the server's
 /// doesn't), and removes copies more than 30 days old. With 0 bytes, or a
 /// copy that can't run, it runs the `luish` on its `PATH` instead.
-const SCRIPT_START: &str = "d=${XDG_CACHE_HOME:-$HOME/.cache}/luish/binaries; f=$d/NAME; ";
+const SCRIPT_START: &str = "umask 077; d=${XDG_CACHE_HOME:-$HOME/.cache}/luish/binaries; f=$d/NAME; ";
 const SCRIPT_RUN: &str = r#"if [ -x "$f" ]; then exec "$f" SERVE; fi; "#;
 const SCRIPT_COPY: &str = concat!(
     r#"printf "\0luish-copy\0%s\n" "$(uname -sm)"; read n; "#,
     r#"case $n in [1-9]*) t=$f.$$; "#,
-    r#"mkdir -p "$d" && head -c "$n" >"$t" && [ $(wc -c <"$t") = "$n" ] "#,
+    r#"mkdir -p "$d" && chmod 700 "$d" && (set -C; head -c "$n" >"$t") && [ $(wc -c <"$t") = "$n" ] "#,
     r#"|| { rm -f "$t"; echo "luish: cannot copy luish to $f" >&2; exit 255; }; "#,
-    r#"chmod +x "$t"; if "$t" --version >/dev/null; then "#,
+    r#"chmod 700 "$t"; if "$t" --version >/dev/null; then "#,
     r#"find "$d" -name "luish-*" -mtime +30 -exec rm -f {} +; "#,
     r#"mv -f "$t" "$f"; exec "$f" SERVE; fi; "#,
     r#"rm -f "$t"; echo "luish: the copy of luish cannot run on this host" >&2;; "#,
@@ -423,18 +423,21 @@ fn connect(cmd: &[Vec<u8>], image: Option<Image>, escape: Option<u8>) -> ! {
         .list(&vars, |e, (name, value)| {
             e.bytes(name.as_encoded_bytes()).bytes(value.as_encoded_bytes());
         });
+    let mut image = image;
     let mut from = Reader::default();
-    // What the remote startup files printed before luish started.
+    // What the remote startup files printed before luish started (bounded).
+    const MAX_PREAMBLE: usize = 1 << 20;
     loop {
-        if let Some(image) = &image
+        if image.is_some()
             && let Some(before) = from.take_until(COPY)
         {
+            let image = image.take().unwrap();
             sys::write_all(2, &before);
             let host = loop {
                 if let Some(line) = from.take_until(b"\n") {
                     break line;
                 }
-                if from.fill(from_rd) != Some(true) {
+                if from.len() > MAX_PREAMBLE || from.fill(from_rd) != Some(true) {
                     gone(pid);
                 }
             };
@@ -447,7 +450,7 @@ fn connect(cmd: &[Vec<u8>], image: Option<Image>, escape: Option<u8>) -> ! {
             sys::write_all(2, &before);
             break;
         }
-        if from.fill(from_rd) != Some(true) {
+        if from.len() > MAX_PREAMBLE || from.fill(from_rd) != Some(true) {
             gone(pid);
         }
     }
@@ -475,7 +478,7 @@ fn connect(cmd: &[Vec<u8>], image: Option<Image>, escape: Option<u8>) -> ! {
     // SAFETY: fcntl on our own fd.
     unsafe { libc::fcntl(wake_wr, libc::F_SETFL, libc::O_NONBLOCK) };
     WAKE.store(wake_wr, Ordering::Relaxed);
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(256);
     std::thread::spawn(move || read_server(from, from_rd, tx, wake_wr));
     let conn = Rc::new(Conn { to: to_wr, events: rx });
     if !editor::init_client(Box::new(conn.clone()), escape) {
@@ -496,7 +499,7 @@ fn connect(cmd: &[Vec<u8>], image: Option<Image>, escape: Option<u8>) -> ! {
 }
 
 /// The thread that reads from the server.
-fn read_server(mut from: Reader, fd: i32, tx: Sender<Event>, wake: i32) {
+fn read_server(mut from: Reader, fd: i32, tx: SyncSender<Event>, wake: i32) {
     loop {
         let f = from.read(fd);
         let done = f.is_none();
@@ -522,8 +525,14 @@ fn read_server(mut from: Reader, fd: i32, tx: Sender<Event>, wake: i32) {
 extern "C" fn on_winch(_: libc::c_int) {
     RESIZED.store(true, Ordering::Relaxed);
     let fd = WAKE.load(Ordering::Relaxed);
-    // SAFETY: write is async-signal-safe.
-    unsafe { libc::write(fd, b"w".as_ptr().cast(), 1) };
+    if fd >= 0 {
+        // SAFETY: preserving errno around an async-signal-safe write.
+        unsafe {
+            let saved = *libc::__errno_location();
+            libc::write(fd, b"w".as_ptr().cast(), 1);
+            *libc::__errno_location() = saved;
+        }
+    }
 }
 
 /// Exits when the connection has gone without the shell's status: with
@@ -641,6 +650,7 @@ impl Client {
     }
 
     fn send_input(&mut self, keys: &[u8]) {
+        const MAX_SENT: usize = 16384;
         if keys.is_empty() {
             return;
         }
@@ -648,6 +658,11 @@ impl Client {
             self.end(None);
         }
         self.sent.extend_from_slice(keys);
+        if self.sent.len() > MAX_SENT {
+            let drop = self.sent.len() - MAX_SENT;
+            self.sent.drain(..drop);
+            self.sent_before += drop as u64;
+        }
     }
 
     /// Does what the escape `a` asks, after its echo. While a command runs
@@ -662,6 +677,7 @@ impl Client {
                 // Only the client stops: ssh keeps the connection.
                 // SAFETY: plain raise.
                 unsafe { libc::raise(libc::SIGTSTP) };
+                RESIZED.store(true, Ordering::Relaxed);
                 if !editing {
                     self.raw();
                 }
@@ -703,7 +719,7 @@ impl Client {
                 // before.
                 self.input_waiting(true);
                 let held = self.escapes.line_read();
-                let sent = std::mem::take(&mut self.sent);
+                let mut sent = std::mem::take(&mut self.sent);
                 let before = self.sent_before;
                 self.sent_before += sent.len() as u64;
                 // The keys from where the relay stopped passing them on,
@@ -718,6 +734,7 @@ impl Client {
                 // (The terminal is in its own modes, to exit with.)
                 let reply = editor::client_line(&data, unsent, held, |a| self.escape(a, true))
                     .unwrap_or_else(|| fail("the server sent a request this client can't read"));
+                sent.fill(0);
                 // The command runs with the window's size.
                 self.send_size();
                 // Raw before the line goes, so that the keys typed once the

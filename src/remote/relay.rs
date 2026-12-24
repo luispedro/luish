@@ -103,6 +103,10 @@ pub fn start() -> i32 {
     }
     sys::close(slave);
     sys::close(sv[1]);
+    // Ignore SIGPIPE in the relay (not the child shell) so a closed control
+    // socket or transport pipe is handled cleanly rather than killing it.
+    // SAFETY: plain signal disposition.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     // The pty's output is read as it comes, and the shell's messages as
     // they come, so neither blocks the relay.
     // SAFETY: fcntl on our own fd.
@@ -116,6 +120,7 @@ pub fn start() -> i32 {
     Relay {
         master,
         ctl: sv[0],
+        ctl_open: true,
         pid,
         from_client,
         from_shell: Reader::default(),
@@ -134,6 +139,8 @@ struct Relay {
     master: i32,
     /// The socket to the shell.
     ctl: i32,
+    /// False once the shell closes `ctl` (exited or `exec`d another program).
+    ctl_open: bool,
     pid: i32,
     from_client: Reader,
     from_shell: Reader,
@@ -157,9 +164,6 @@ struct Relay {
 impl Relay {
     fn run(mut self) -> ! {
         let mut pty_open = true;
-        // Once the socket closes, the shell has exited, or `exec`ed another
-        // program, which then has the pty to itself until it exits.
-        let mut ctl_open = true;
         loop {
             self.arrive();
             while let Some(f) = self
@@ -176,7 +180,7 @@ impl Relay {
                     revents: 0,
                 },
                 libc::pollfd {
-                    fd: if ctl_open { self.ctl } else { -1 },
+                    fd: if self.ctl_open { self.ctl } else { -1 },
                     events: libc::POLLIN,
                     revents: 0,
                 },
@@ -188,7 +192,7 @@ impl Relay {
             ];
             // What may be the start of a `SYNC` waits only briefly; without
             // the socket, the process is checked for now and then.
-            let timeout = match (self.kept.is_empty(), ctl_open) {
+            let timeout = match (self.kept.is_empty(), self.ctl_open) {
                 (false, _) => 50,
                 (true, false) => 100,
                 (true, true) => -1,
@@ -199,7 +203,9 @@ impl Relay {
                 _ => (timeout, false),
             };
             let ready = super::poll(&mut fds, timeout);
-            if !ctl_open && let Ok(Some((_, ws))) = sys::waitpid(self.pid, libc::WNOHANG) {
+            if !self.ctl_open
+                && let Ok(Some((_, ws))) = sys::waitpid(self.pid, libc::WNOHANG)
+            {
                 self.finish(ws.code());
             }
             if !ready {
@@ -216,12 +222,17 @@ impl Relay {
             }
             if fds[1].revents != 0 {
                 match self.from_shell.fill(self.ctl) {
-                    Some(true) => {
-                        while let Ok(Some(f)) = self.from_shell.next() {
-                            self.shell_frame(f);
+                    Some(true) => loop {
+                        match self.from_shell.next() {
+                            Ok(Some(f)) => self.shell_frame(f),
+                            Ok(None) => break,
+                            Err(()) => {
+                                self.ctl_open = false;
+                                break;
+                            }
                         }
-                    }
-                    _ => ctl_open = false,
+                    },
+                    _ => self.ctl_open = false,
                 }
             }
             if fds[0].revents != 0 && !self.read_client() {
@@ -251,7 +262,9 @@ impl Relay {
                 if kind == msg::LINE {
                     self.held_at = None;
                 }
-                write_frame(self.ctl, f.kind, &f.data);
+                if self.ctl_open && !super::write_socket_frame(self.ctl, f.kind, &f.data) {
+                    self.ctl_open = false;
+                }
             }
         }
     }
@@ -261,7 +274,9 @@ impl Relay {
             msg::HOLD => {
                 self.held_at = Some(self.received - self.to_pty.len() as u64);
                 self.to_pty.clear();
-                write_frame(self.ctl, msg::HELD, &[]);
+                if !super::write_socket_frame(self.ctl, msg::HELD, &[]) {
+                    self.ctl_open = false;
+                }
             }
             msg::REQUEST => {
                 self.held.push_back(f);

@@ -84,7 +84,7 @@ pub fn forward(name: &[u8]) -> Option<Forward> {
 }
 
 /// The most a frame may hold, so that garbage isn't taken for a length.
-const MAX_FRAME: usize = 1 << 28;
+const MAX_FRAME: usize = 1 << 25;
 
 /// A frame: its type and its payload.
 pub struct Frame {
@@ -106,6 +106,28 @@ pub fn write_frame(fd: i32, kind: u8, data: &[u8]) -> bool {
     crate::sys::write_all(fd, &frame(kind, data))
 }
 
+/// Writes a frame to a UNIX socket without raising `SIGPIPE` if the peer
+/// closed it. False if the peer has gone.
+pub fn write_socket_frame(fd: i32, kind: u8, data: &[u8]) -> bool {
+    let buf = frame(kind, data);
+    let mut rest = buf.as_slice();
+    while !rest.is_empty() {
+        // SAFETY: sending from a valid buffer with MSG_NOSIGNAL.
+        let n = unsafe { libc::send(fd, rest.as_ptr().cast(), rest.len(), libc::MSG_NOSIGNAL) };
+        if n < 0 {
+            if crate::sys::errno() == libc::EINTR {
+                continue;
+            }
+            return false;
+        }
+        if n == 0 {
+            return false;
+        }
+        rest = &rest[n as usize..];
+    }
+    true
+}
+
 /// Collects bytes read from a stream and cuts them into frames.
 #[derive(Default)]
 pub struct Reader {
@@ -113,6 +135,10 @@ pub struct Reader {
 }
 
 impl Reader {
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
     pub fn feed(&mut self, data: &[u8]) {
         self.buf.extend_from_slice(data);
     }
@@ -133,6 +159,9 @@ impl Reader {
         let kind = self.buf[0];
         let data = self.buf[5..5 + len].to_vec();
         self.buf.drain(..5 + len);
+        if self.buf.is_empty() && self.buf.capacity() > 65536 {
+            self.buf.shrink_to(16384);
+        }
         Ok(Some(Frame { kind, data }))
     }
 
