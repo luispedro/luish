@@ -211,7 +211,10 @@ pub fn report_signaled(ws: &sys::WaitStatus) {
 }
 
 pub fn signal_description(sig: i32) -> String {
-    // SAFETY: strsignal returns a pointer to a (possibly static) string.
+    static STRSIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = STRSIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: `STRSIG_LOCK` serializes access to `strsignal`'s internal buffer
+    // until the returned string is copied into an owned `String`.
     unsafe {
         let p = libc::strsignal(sig);
         if p.is_null() {

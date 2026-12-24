@@ -8,8 +8,18 @@ pub fn errno() -> i32 {
 }
 
 pub fn strerror(e: i32) -> String {
-    // SAFETY: strerror returns a pointer to a static string.
-    unsafe { CStr::from_ptr(libc::strerror(e)).to_string_lossy().into_owned() }
+    let mut buf = [0 as libc::c_char; 256];
+    // SAFETY: XSI `strerror_r` writes a NUL-terminated message into `buf`.
+    let rc = unsafe { libc::strerror_r(e, buf.as_mut_ptr(), buf.len()) };
+    if rc == 0 || rc == libc::ERANGE {
+        buf[buf.len() - 1] = 0;
+        // SAFETY: `buf` is NUL-terminated.
+        let s = unsafe { CStr::from_ptr(buf.as_ptr()).to_string_lossy() };
+        if !s.is_empty() {
+            return s.into_owned();
+        }
+    }
+    format!("Unknown error {e}")
 }
 
 pub fn cstr(s: &[u8]) -> CString {
@@ -428,23 +438,68 @@ pub fn spawn(path: &[u8], argv: &[Vec<u8>], env: &[CString]) -> Result<i32, i32>
     if r == 0 { Ok(pid) } else { Err(r) }
 }
 
-pub fn home_dir(user: &[u8]) -> Option<Vec<u8>> {
-    let c = cstr(user);
-    // SAFETY: getpwnam returns a pointer to static storage or null.
-    unsafe {
-        let pw = libc::getpwnam(c.as_ptr());
-        if pw.is_null() {
+fn with_passwd<R>(
+    mut call: impl FnMut(&mut libc::passwd, *mut libc::c_char, usize, &mut *mut libc::passwd) -> i32,
+    extract: impl FnOnce(&libc::passwd) -> R,
+) -> Option<R> {
+    let mut buf = vec![0u8; 1024];
+    loop {
+        // SAFETY: zeroed `passwd` is populated by the `_r` lookup when `*result != null`.
+        let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let rc = call(&mut pw, buf.as_mut_ptr().cast(), buf.len(), &mut result);
+        if rc == libc::ERANGE && buf.len() < 1024 * 1024 {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || result.is_null() {
             return None;
         }
-        Some(CStr::from_ptr((*pw).pw_dir).to_bytes().to_vec())
+        return Some(extract(&pw));
     }
+}
+
+fn with_group<R>(
+    mut call: impl FnMut(&mut libc::group, *mut libc::c_char, usize, &mut *mut libc::group) -> i32,
+    extract: impl FnOnce(&libc::group) -> R,
+) -> Option<R> {
+    let mut buf = vec![0u8; 1024];
+    loop {
+        // SAFETY: zeroed `group` is populated by the `_r` lookup when `*result != null`.
+        let mut gr: libc::group = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::group = std::ptr::null_mut();
+        let rc = call(&mut gr, buf.as_mut_ptr().cast(), buf.len(), &mut result);
+        if rc == libc::ERANGE && buf.len() < 1024 * 1024 {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || result.is_null() {
+            return None;
+        }
+        return Some(extract(&gr));
+    }
+}
+
+pub fn home_dir(user: &[u8]) -> Option<Vec<u8>> {
+    let c = cstr(user);
+    with_passwd(
+        |pw, buf, len, res| {
+            // SAFETY: valid pointers and buffer length for `getpwnam_r`.
+            unsafe { libc::getpwnam_r(c.as_ptr(), pw, buf, len, res) }
+        },
+        |pw| {
+            // SAFETY: `pw_dir` points into the caller-owned buffer.
+            unsafe { CStr::from_ptr(pw.pw_dir).to_bytes().to_vec() }
+        },
+    )
 }
 
 /// The names of all users (for completion).
 pub fn user_names() -> Vec<Vec<u8>> {
+    static PWENT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = PWENT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = Vec::new();
-    // SAFETY: getpwent returns a pointer to static storage or null, and
-    // nothing else uses the password database meanwhile.
+    // SAFETY: `PWENT_LOCK` serializes `setpwent`/`getpwent`/`endpwent` across threads.
     unsafe {
         libc::setpwent();
         loop {
@@ -462,32 +517,39 @@ pub fn user_names() -> Vec<Vec<u8>> {
 /// The user id of a user name.
 pub fn user_id(user: &[u8]) -> Option<u32> {
     let c = cstr(user);
-    // SAFETY: getpwnam returns a pointer to static storage or null.
-    unsafe {
-        let pw = libc::getpwnam(c.as_ptr());
-        (!pw.is_null()).then(|| (*pw).pw_uid)
-    }
+    with_passwd(
+        |pw, buf, len, res| {
+            // SAFETY: valid pointers and buffer length for `getpwnam_r`.
+            unsafe { libc::getpwnam_r(c.as_ptr(), pw, buf, len, res) }
+        },
+        |pw| pw.pw_uid,
+    )
 }
 
 /// The group id of a group name.
 pub fn group_id(group: &[u8]) -> Option<u32> {
     let c = cstr(group);
-    // SAFETY: getgrnam returns a pointer to static storage or null.
-    unsafe {
-        let gr = libc::getgrnam(c.as_ptr());
-        (!gr.is_null()).then(|| (*gr).gr_gid)
-    }
+    with_group(
+        |gr, buf, len, res| {
+            // SAFETY: valid pointers and buffer length for `getgrnam_r`.
+            unsafe { libc::getgrnam_r(c.as_ptr(), gr, buf, len, res) }
+        },
+        |gr| gr.gr_gid,
+    )
 }
 
 pub fn own_home_dir() -> Option<Vec<u8>> {
-    // SAFETY: getpwuid returns a pointer to static storage or null.
-    unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if pw.is_null() {
-            return None;
-        }
-        Some(CStr::from_ptr((*pw).pw_dir).to_bytes().to_vec())
-    }
+    let uid = getuid();
+    with_passwd(
+        |pw, buf, len, res| {
+            // SAFETY: valid pointers and buffer length for `getpwuid_r`.
+            unsafe { libc::getpwuid_r(uid, pw, buf, len, res) }
+        },
+        |pw| {
+            // SAFETY: `pw_dir` points into the caller-owned buffer.
+            unsafe { CStr::from_ptr(pw.pw_dir).to_bytes().to_vec() }
+        },
+    )
 }
 
 /// The name of the user with the real user id.
@@ -497,26 +559,30 @@ pub fn user_name() -> Option<Vec<u8>> {
 
 /// The name of the user with id `uid`.
 pub fn user_name_of(uid: u32) -> Option<Vec<u8>> {
-    // SAFETY: getpwuid returns a pointer to static storage or null.
-    unsafe {
-        let pw = libc::getpwuid(uid);
-        if pw.is_null() {
-            return None;
-        }
-        Some(CStr::from_ptr((*pw).pw_name).to_bytes().to_vec())
-    }
+    with_passwd(
+        |pw, buf, len, res| {
+            // SAFETY: valid pointers and buffer length for `getpwuid_r`.
+            unsafe { libc::getpwuid_r(uid, pw, buf, len, res) }
+        },
+        |pw| {
+            // SAFETY: `pw_name` points into the caller-owned buffer.
+            unsafe { CStr::from_ptr(pw.pw_name).to_bytes().to_vec() }
+        },
+    )
 }
 
 /// The name of the group with id `gid`.
 pub fn group_name_of(gid: u32) -> Option<Vec<u8>> {
-    // SAFETY: getgrgid returns a pointer to static storage or null.
-    unsafe {
-        let gr = libc::getgrgid(gid);
-        if gr.is_null() {
-            return None;
-        }
-        Some(CStr::from_ptr((*gr).gr_name).to_bytes().to_vec())
-    }
+    with_group(
+        |gr, buf, len, res| {
+            // SAFETY: valid pointers and buffer length for `getgrgid_r`.
+            unsafe { libc::getgrgid_r(gid, gr, buf, len, res) }
+        },
+        |gr| {
+            // SAFETY: `gr_name` points into the caller-owned buffer.
+            unsafe { CStr::from_ptr(gr.gr_name).to_bytes().to_vec() }
+        },
+    )
 }
 
 /// `uname(2)`: the system's name, node name, release, version and machine.
@@ -769,25 +835,34 @@ pub fn touch(path: &[u8]) -> Result<(), i32> {
     }
 }
 
-/// Formats `t` (seconds since the epoch) as local time with `strftime`, in
-/// the locale `locale` for `LC_TIME` (the shell otherwise stays in the C
-/// locale).
+/// Formats `t` (seconds since the epoch) as local time with `strftime_l`, in
+/// the locale `locale` for `LC_TIME` without mutating process-global locale
+/// state (the shell otherwise stays in the C locale).
 pub fn format_time(t: i64, fmt: &[u8], locale: &[u8]) -> Vec<u8> {
+    if fmt.is_empty() {
+        return Vec::new();
+    }
     let loc = cstr(locale);
-    // SAFETY: `localtime_r` fills the `tm` it is given; the shell is
-    // single-threaded, so switching the locale around `strftime` is safe,
-    // and the name `setlocale` returns is copied before the next call.
+    let fmt_c = cstr(fmt);
+    // SAFETY: `localtime_r` fills the `tm` it is given; `newlocale` / `freelocale`
+    // create and release a thread-safe locale handle passed to `strftime_l`.
     unsafe {
         let t = t as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
-        let old = libc::setlocale(libc::LC_TIME, std::ptr::null());
-        let old = (!old.is_null()).then(|| std::ffi::CStr::from_ptr(old).to_owned());
-        libc::setlocale(libc::LC_TIME, loc.as_ptr());
-        let out = strftime(fmt, &tm);
-        if let Some(old) = old {
-            libc::setlocale(libc::LC_TIME, old.as_ptr());
+        let l = libc::newlocale(libc::LC_TIME_MASK, loc.as_ptr(), std::ptr::null_mut());
+        if l.is_null() {
+            return strftime(fmt, &tm);
         }
-        out
+        let mut buf = vec![0u8; 256];
+        loop {
+            let n = libc::strftime_l(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), fmt_c.as_ptr(), &tm, l);
+            if n > 0 || buf.len() >= 4096 {
+                buf.truncate(n);
+                libc::freelocale(l);
+                return buf;
+            }
+            buf.resize(buf.len() * 2, 0);
+        }
     }
 }
