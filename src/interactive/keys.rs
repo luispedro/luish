@@ -688,9 +688,16 @@ fn show(keys: &[KeyEvent]) -> String {
         }
     }
     // Plain characters that would be read as the names of keys (`Up` is U
-    // and p): the first is written in octal.
-    if named(out.as_bytes()).is_some() {
-        out = format!("\\{:03o}{}", out.as_bytes()[0], &out[1..]);
+    // and p): the first character's bytes are written in octal.
+    if named(out.as_bytes()).is_some()
+        && let Some(first) = out.chars().next()
+    {
+        let mut escaped = String::with_capacity(out.len() + 8);
+        for &b in &out.as_bytes()[..first.len_utf8()] {
+            let _ = std::fmt::Write::write_fmt(&mut escaped, format_args!("\\{b:03o}"));
+        }
+        escaped.push_str(&out[first.len_utf8()..]);
+        out = escaped;
     }
     out
 }
@@ -1435,5 +1442,12 @@ mod tests {
         assert_eq!(last_word("ls # comment"), Some("ls"));
         assert_eq!(last_word("  "), None);
         assert_eq!(last_word("echo x>out"), Some("out"));
+    }
+
+    #[test]
+    fn show_multibyte_named() {
+        let k = keys("é \\Up");
+        let shown = show(&k);
+        assert_eq!(keys(&shown), k);
     }
 }

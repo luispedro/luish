@@ -598,7 +598,7 @@ impl Expander<'_> {
             Some(&c) if c != b'\n' => c,
             _ => return Err("no previous substitution"),
         };
-        let part = |k: &mut usize, amp: Option<&[u8]>| {
+        let part = |k: &mut usize, amp: Option<&[u8]>| -> Result<Vec<u8>, &'static str> {
             let mut t = Vec::new();
             while let Some(&c) = s.get(*k) {
                 *k += 1;
@@ -612,14 +612,19 @@ impl Expander<'_> {
                         break;
                     }
                     _ if c == delim => break,
-                    (b'&', Some(amp)) => t.extend_from_slice(amp),
+                    (b'&', Some(amp)) => {
+                        if t.len().saturating_add(amp.len()) > MAX_LEN {
+                            return Err("expansion too long");
+                        }
+                        t.extend_from_slice(amp);
+                    }
                     _ => t.push(c),
                 }
             }
-            t
+            Ok(t)
         };
         let mut k = j + 1;
-        let mut from = part(&mut k, None);
+        let mut from = part(&mut k, None)?;
         if from.is_empty() {
             from = match (&self.mem.subst, &self.mem.search) {
                 (Some((f, _)), _) => f.clone(),
@@ -627,7 +632,7 @@ impl Expander<'_> {
                 (None, None) => return Err("no previous substitution"),
             };
         }
-        let to = part(&mut k, Some(&from));
+        let to = part(&mut k, Some(&from))?;
         self.mem.subst = Some((from.clone(), to.clone()));
         Ok((from, to, k))
     }

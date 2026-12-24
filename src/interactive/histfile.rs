@@ -248,8 +248,8 @@ impl FileState {
             }
         }
         // The file was replaced (or rewritten): find the last entry seen.
-        self.id = id;
         let Some(data) = read_all(file) else { return Vec::new() };
+        self.id = id;
         let all = parse(&data, true, true);
         let mut from = 0;
         if !self.last.is_empty() {
@@ -259,8 +259,9 @@ impl FileState {
         }
         let split = all.iter().position(|r| r.end > from).unwrap_or(all.len());
         self.count = all.len();
-        self.offset = data.len() as u64;
         self.seen(&data, 0, &all);
+        // Trailing blank lines are omitted from `all`, so advance offset past them.
+        self.offset = self.offset.max(data.len() as u64);
         // Entries before `from` were seen already.
         all.into_iter().skip(split).collect()
     }
@@ -372,9 +373,13 @@ impl Locked {
     }
 }
 
-/// The contents of a file.
+/// The contents of a regular history file (capped at 64 MiB).
 pub fn read_all(file: &File) -> Option<Vec<u8>> {
-    let mut data = vec![0; file.metadata().ok()?.len() as usize];
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 64 << 20 {
+        return None;
+    }
+    let mut data = vec![0; meta.len() as usize];
     file.read_exact_at(&mut data, 0).ok()?;
     Some(data)
 }

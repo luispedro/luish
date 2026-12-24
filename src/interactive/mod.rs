@@ -42,6 +42,9 @@ thread_local! {
     static EDITOR: RefCell<Option<Editor<ShellHelper, ShellHistory>>> = const { RefCell::new(None) };
     /// The shell, while the editor reads a line (for `ask`).
     static SHELL: Cell<*mut Shell> = const { Cell::new(std::ptr::null_mut()) };
+    /// Whether the line editor is currently reading a line (so `vared` /
+    /// `read -e` invoked from a completer refuses to nest).
+    static IN_EDITOR: Cell<bool> = const { Cell::new(false) };
     /// Set when a completer exits the shell, which happens once the editor
     /// has given the terminal back.
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
@@ -408,6 +411,37 @@ fn names(sh: &Shell) -> Names {
     }
 }
 
+/// Restores `SHELL` on drop (also across unwinds) so `SHELL` never dangles
+/// or allows simultaneous `&mut Shell` borrows.
+pub(super) struct ShellGuard(*mut Shell);
+
+impl ShellGuard {
+    pub(super) fn set(p: *mut Shell) -> ShellGuard {
+        ShellGuard(SHELL.replace(p))
+    }
+}
+
+impl Drop for ShellGuard {
+    fn drop(&mut self) {
+        SHELL.set(self.0);
+    }
+}
+
+/// Marks the line editor active until dropped.
+pub(super) struct EditorGuard(bool);
+
+impl EditorGuard {
+    pub(super) fn enter() -> EditorGuard {
+        EditorGuard(IN_EDITOR.replace(true))
+    }
+}
+
+impl Drop for EditorGuard {
+    fn drop(&mut self) {
+        IN_EDITOR.set(self.0);
+    }
+}
+
 /// Runs an extension's completer for the editor. The terminal is in raw mode
 /// and belongs to the editor, so the commands the completer runs are not
 /// jobs: like those of `$(...)`, they don't save or restore its modes.
@@ -416,8 +450,10 @@ fn ask(words: &[Vec<u8>], index: usize) -> Completion {
     if p.is_null() || EXIT.get().is_some() {
         return Completion::Default;
     }
-    // SAFETY: `read_line` set the pointer from its `&mut Shell`, which it
-    // doesn't use while the editor runs, and resets it after.
+    let _guard = ShellGuard::set(std::ptr::null_mut());
+    // SAFETY: `read_line`/`serve_line`/`completions` set the pointer from its
+    // `&mut Shell`, which it doesn't use until the editor returns, and
+    // `_guard` nulls `SHELL` while `sh` is live to prevent aliased borrows.
     let sh = unsafe { &mut *p };
     let jobctl = sh.jobctl.take();
     let r = crate::plugins::complete(sh, words, index);
@@ -439,6 +475,7 @@ fn expand(word: &[u8]) -> Option<Vec<Vec<u8>>> {
     if p.is_null() || EXIT.get().is_some() {
         return None;
     }
+    let _guard = ShellGuard::set(std::ptr::null_mut());
     // A command name, so that the word isn't a reserved word, an alias
     // or an assignment.
     let mut text = b": ".to_vec();
@@ -477,9 +514,10 @@ fn expand(word: &[u8]) -> Option<Vec<Vec<u8>>> {
 /// one element).
 fn subscripts(name: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
     let p = SHELL.get();
-    if p.is_null() {
+    if p.is_null() || EXIT.get().is_some() {
         return None;
     }
+    let _guard = ShellGuard::set(std::ptr::null_mut());
     // SAFETY: as in `ask`.
     let sh = unsafe { &*p };
     let elements = match sh.vars.get_value(name) {
@@ -502,9 +540,10 @@ pub fn completions(sh: &mut Shell, line: &[u8]) -> Result<Option<Matches>, Flow>
     helper.ask = Some(ask);
     helper.expand = Some(expand);
     helper.subscripts = Some(subscripts);
-    let outer = SHELL.replace(sh as *mut Shell);
-    let r = helper.completions(line);
-    SHELL.set(outer);
+    let r = {
+        let _guard = ShellGuard::set(sh as *mut Shell);
+        helper.completions(line)
+    };
     if let Some(n) = EXIT.take() {
         return Err(Flow::Exit(n));
     }
@@ -596,9 +635,11 @@ pub fn read_line(sh: &mut Shell, continuation: bool, pending: &[u8]) -> Line {
     if remote::serving() {
         return remote::serve_line(sh, req);
     }
-    SHELL.set(sh as *mut Shell);
-    let line = edit(req);
-    SHELL.set(std::ptr::null_mut());
+    let line = {
+        let _ed = EditorGuard::enter();
+        let _guard = ShellGuard::set(sh as *mut Shell);
+        edit(req)
+    };
     if let Some(n) = EXIT.take() {
         sh.exit(n);
     }
@@ -681,7 +722,7 @@ pub struct ValueEdit {
 /// error is why the editor can't be used.
 pub fn edit_value(sh: &mut Shell, v: ValueEdit) -> Result<Line, &'static str> {
     // While the editor reads a line, a completer runs commands.
-    if !SHELL.get().is_null() {
+    if IN_EDITOR.get() {
         return Err("the line editor is in use");
     }
     let serving = remote::serving();
@@ -718,9 +759,11 @@ pub fn edit_value(sh: &mut Shell, v: ValueEdit) -> Result<Line, &'static str> {
     if serving {
         return Ok(remote::serve_line(sh, req));
     }
-    SHELL.set(sh as *mut Shell);
-    let line = edit(req);
-    SHELL.set(std::ptr::null_mut());
+    let line = {
+        let _ed = EditorGuard::enter();
+        let _guard = ShellGuard::set(sh as *mut Shell);
+        edit(req)
+    };
     if let Some(n) = EXIT.take() {
         sh.exit(n);
     }

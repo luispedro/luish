@@ -1,4 +1,5 @@
 Unreleased
+    * Interactive editor: fix panics in completion, bindkey display, and history substitution, fix double-quote highlighting escapes, and harden SHELL/histfile state
     * Unparser & startup cache: fix global alias escaping in $((...))/${...}, repeat functions, saved variable transforms, quoted unset -f, and special-var/status caching
     * Built-ins: fix pwd/export/readonly/unset option parsing, read -t 0 on closed fd, fc -s/editor args, interruptible clipcopy, and config.toml mode-option guard
     * Stack guard and overflow checks: respect small ulimit -s, guard deep [[/[/arith/brace/prompt/expr/glob and cyclic Rhai imports

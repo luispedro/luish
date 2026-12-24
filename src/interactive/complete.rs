@@ -518,7 +518,7 @@ impl<'a> Scan<'a> {
         } else if !self.cmd_pos {
             self.words.push(w);
         } else if self.precommand && w.starts_with(b"-") {
-            if precommand_option_arg(&self.words[0], &w) {
+            if self.words.first().is_some_and(|first| precommand_option_arg(first, &w)) {
                 self.option_arg = true;
                 self.cmd_pos = false;
             }
@@ -557,10 +557,16 @@ impl<'a> Scan<'a> {
     /// ended.
     fn expand_alias(&mut self, key: Vec<u8>, text: &[u8], blank: bool) {
         let quote = self.quote;
+        let stack_len = self.stack.len();
         self.expanding.push(key);
         self.feed(text);
         self.end_word();
         self.expanding.pop();
+        // Drop any alias-local byte offsets pushed onto the stack so they
+        // cannot be applied to the outer input line.
+        for frame in &mut self.stack[stack_len..] {
+            frame.3 = usize::MAX;
+        }
         self.quote = quote;
         self.done = false;
         self.comment = false;
@@ -615,8 +621,11 @@ impl<'a> Scan<'a> {
             raw_start
         });
         self.cmd_pos = false;
+        self.precommand = false;
+        self.option_arg = false;
+        self.redirect = false;
         self.begin(end);
-        self.raw_start = raw_start.or(self.raw_start);
+        self.raw_start = raw_start.filter(|&i| i != usize::MAX).or(self.raw_start);
         self.subst = true;
     }
 
@@ -1215,7 +1224,7 @@ impl ShellHelper {
         if s.comment || s.quote != Quote::None {
             return None;
         }
-        let start = s.raw_start.filter(|_| s.start.is_some())?;
+        let start = s.raw_start.filter(|&i| s.start.is_some() && i <= line.len())?;
         let word = &line[start..];
         if !word.iter().any(|c| b"*?[$`".contains(c)) {
             return None;
@@ -2238,15 +2247,23 @@ mod tests {
         assert_eq!(complete(&h, "ls ~roo"), ["~root/"]);
         assert_eq!(complete(&h, "X=a:~roo"), ["X=a:~root/"]);
         assert_eq!(complete(&h, "ls '~roo"), Vec::<String>::new());
-        // SAFETY: getpwuid returns a pointer to static storage or null.
-        let me = unsafe { std::ffi::CStr::from_ptr((*libc::getpwuid(libc::getuid())).pw_name) };
-        let me = me.to_str().unwrap();
-        let home = String::from_utf8(sys::home_dir(me.as_bytes()).unwrap()).unwrap();
-        let by_path = complete(&h, &format!("ls {home}/"));
-        let by_user: Vec<_> = (complete(&h, &format!("ls ~{me}/")).into_iter())
-            .map(|c| c.replacen(&format!("~{me}"), &home, 1))
-            .collect();
-        assert_eq!(by_user, by_path);
+        if let Some(me) = sys::user_name()
+            && let Ok(me) = std::str::from_utf8(&me)
+            && let Some(home) = sys::home_dir(me.as_bytes()).and_then(|h| String::from_utf8(h).ok())
+        {
+            let by_path = complete(&h, &format!("ls {home}/"));
+            let by_user: Vec<_> = (complete(&h, &format!("ls ~{me}/")).into_iter())
+                .map(|c| c.replacen(&format!("~{me}"), &home, 1))
+                .collect();
+            assert_eq!(by_user, by_path);
+        }
+        // Regression: precommand inside subshell followed by `-a`, and alias
+        // with unclosed `$(` must not panic.
+        let _ = complete(&h, "(exec -a ) -a ");
+        let mut h2 = ShellHelper::default();
+        std::rc::Rc::make_mut(&mut h2.names.aliases).insert(b"badsub".to_vec(), b"echo 1234567890 $(a".to_vec(), false);
+        h2.expand = Some(|w| Some(vec![w.to_vec()]));
+        let _ = h2.expansion(b"badsub )", b"");
         // An extension's completer.
         assert_eq!(complete(&h, "git "), ["--color=", "add ", "commit "]);
         assert_eq!(complete(&h, "sudo git 'a"), ["'add' "]);

@@ -1162,19 +1162,24 @@ impl Scan<'_> {
                     self.paint(k, k + 1, role::DOUBLE);
                     return k + 1;
                 }
-                b'\\' => {
-                    match s.get(k + 1) {
-                        Some(&n) if b"$`\"\\\n".contains(&n) => {
-                            self.paint(k, k + 2, role::ESCAPE);
-                            w.text.push(n);
-                        }
-                        _ => {
-                            self.paint(k, k + 2, role::DOUBLE);
-                            w.text.push(b'\\');
-                        }
+                b'\\' => match s.get(k + 1) {
+                    Some(&n) if b"$`\"\\\n".contains(&n) => {
+                        self.paint(k, k + 2, role::ESCAPE);
+                        w.text.push(n);
+                        k += 2;
                     }
-                    k += 2;
-                }
+                    Some(&n) => {
+                        self.paint(k, k + 2, role::DOUBLE);
+                        w.text.push(b'\\');
+                        w.text.push(n);
+                        k += 2;
+                    }
+                    None => {
+                        self.paint(k, k + 1, role::DOUBLE);
+                        w.text.push(b'\\');
+                        k += 1;
+                    }
+                },
                 b'$' => {
                     let e = self.dollar(k);
                     if e == k + 1 {

@@ -15,7 +15,7 @@ use super::complete::{Names, ShellHelper, Tab};
 use super::highlight::{Colors, Found, Query, VarKind};
 use super::history::{Changes, Sent};
 use super::menu::{Item, Kind, Matches};
-use super::{EDITOR, EXIT, Request, SHELL};
+use super::{EDITOR, EXIT, EditorGuard, Request, ShellGuard};
 use crate::hash::HashMap;
 use crate::input::Line;
 use crate::lexer::AliasMap;
@@ -108,41 +108,43 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
     if !crate::remote::write_frame(fd, msg::REQUEST, &e.buf) {
         sh.exit(128 + libc::SIGHUP);
     }
-    SHELL.set(sh as *mut Shell);
-    let line = loop {
-        let Some(f) = FROM_RELAY.with_borrow_mut(|r| r.read(fd)) else {
-            break None;
-        };
-        match f.kind {
-            msg::LINE => match LineReply::decode(&f.data) {
-                Some(LineReply::Text(t)) => break Some(Line::Text(t)),
-                Some(LineReply::Interrupted) => break Some(Line::Interrupted),
-                _ => break Some(Line::Eof),
-            },
-            msg::TAB => {
-                let mut d = Dec::new(&f.data);
-                let (Some(before), Some(after)) = (d.bytes(), d.bytes()) else {
-                    continue;
-                };
-                let tab = EDITOR.with_borrow(|e| Some(e.as_ref()?.helper()?.tab(&before, &after)));
-                let mut e = Enc::default();
-                encode_tab(&mut e, &tab.unwrap_or(Tab::Matches(before.len(), Matches::default())));
-                crate::remote::write_frame(fd, msg::TAB_REPLY, &e.buf);
+    let line = {
+        let _ed = EditorGuard::enter();
+        let _guard = ShellGuard::set(sh as *mut Shell);
+        loop {
+            let Some(f) = FROM_RELAY.with_borrow_mut(|r| r.read(fd)) else {
+                break None;
+            };
+            match f.kind {
+                msg::LINE => match LineReply::decode(&f.data) {
+                    Some(LineReply::Text(t)) => break Some(Line::Text(t)),
+                    Some(LineReply::Interrupted) => break Some(Line::Interrupted),
+                    _ => break Some(Line::Eof),
+                },
+                msg::TAB => {
+                    let mut d = Dec::new(&f.data);
+                    let (Some(before), Some(after)) = (d.bytes(), d.bytes()) else {
+                        continue;
+                    };
+                    let tab = EDITOR.with_borrow(|e| Some(e.as_ref()?.helper()?.tab(&before, &after)));
+                    let mut e = Enc::default();
+                    encode_tab(&mut e, &tab.unwrap_or(Tab::Matches(before.len(), Matches::default())));
+                    crate::remote::write_frame(fd, msg::TAB_REPLY, &e.buf);
+                }
+                msg::LOOKUP => {
+                    let mut d = Dec::new(&f.data);
+                    let (Some(prompt), Some(q), Some(path)) = (d.u64(), d.u8().and_then(query), d.bytes()) else {
+                        continue;
+                    };
+                    let mut e = Enc::default();
+                    e.u64(prompt).u8(q as u8).bytes(&path);
+                    encode_found(&mut e, &super::highlight::look_up(q, &path));
+                    crate::remote::write_frame(fd, msg::LOOKUP_REPLY, &e.buf);
+                }
+                _ => {}
             }
-            msg::LOOKUP => {
-                let mut d = Dec::new(&f.data);
-                let (Some(prompt), Some(q), Some(path)) = (d.u64(), d.u8().and_then(query), d.bytes()) else {
-                    continue;
-                };
-                let mut e = Enc::default();
-                e.u64(prompt).u8(q as u8).bytes(&path);
-                encode_found(&mut e, &super::highlight::look_up(q, &path));
-                crate::remote::write_frame(fd, msg::LOOKUP_REPLY, &e.buf);
-            }
-            _ => {}
         }
     };
-    SHELL.set(std::ptr::null_mut());
     if let Some(n) = EXIT.take() {
         sh.exit(n);
     }
