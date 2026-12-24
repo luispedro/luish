@@ -96,6 +96,10 @@ fn pad(out: &mut Vec<u8>, s: &[u8], width: Option<usize>, prec: Option<usize>, l
     };
     let w = width.unwrap_or(0);
     let fill = w.saturating_sub(s.len());
+    if fill > 0 && out.try_reserve(fill.saturating_add(s.len())).is_err() {
+        out.extend_from_slice(s);
+        return;
+    }
     if !left {
         out.extend(std::iter::repeat_n(b' ', fill));
     }
@@ -105,34 +109,43 @@ fn pad(out: &mut Vec<u8>, s: &[u8], width: Option<usize>, prec: Option<usize>, l
     }
 }
 
+fn c_format(mut call: impl FnMut(*mut libc::c_char, usize) -> libc::c_int) -> Vec<u8> {
+    let mut buf = vec![0u8; 512];
+    let n = call(buf.as_mut_ptr() as *mut libc::c_char, buf.len());
+    if n < 0 {
+        return Vec::new();
+    }
+    let len = n as usize;
+    if len >= buf.len() {
+        let Some(needed) = len.checked_add(1) else {
+            return Vec::new();
+        };
+        buf = Vec::new();
+        if buf.try_reserve_exact(needed).is_err() {
+            return Vec::new();
+        }
+        buf.resize(needed, 0);
+        let n2 = call(buf.as_mut_ptr() as *mut libc::c_char, buf.len());
+        if n2 < 0 {
+            return Vec::new();
+        }
+        buf.truncate((n2 as usize).min(len));
+        return buf;
+    }
+    buf.truncate(len);
+    buf
+}
+
 fn c_format_int(spec: &[u8], v: i64) -> Vec<u8> {
     let fmt = sys::cstr(spec);
-    let mut buf = vec![0u8; 512];
-    // SAFETY: fmt is a single integer conversion with the `ll` modifier.
-    let n = unsafe {
-        libc::snprintf(
-            buf.as_mut_ptr() as *mut libc::c_char,
-            buf.len(),
-            fmt.as_ptr(),
-            v as libc::c_longlong,
-        )
-    };
-    buf.truncate(n.max(0) as usize);
-    buf
+    // SAFETY: fmt is a valid single integer conversion with the `ll` modifier.
+    c_format(|ptr, cap| unsafe { libc::snprintf(ptr, cap, fmt.as_ptr(), v as libc::c_longlong) })
 }
 
 fn c_format_float(spec: &[u8], v: f64) -> Vec<u8> {
     let fmt = sys::cstr(spec);
-    let mut buf = vec![0u8; 512];
-    // SAFETY: fmt is a single floating-point conversion.
-    let n = unsafe { libc::snprintf(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), fmt.as_ptr(), v) };
-    if n as usize >= buf.len() {
-        buf = vec![0u8; n as usize + 1];
-        // SAFETY: as above, with a big enough buffer.
-        unsafe { libc::snprintf(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), fmt.as_ptr(), v) };
-    }
-    buf.truncate(n.max(0) as usize);
-    buf
+    // SAFETY: fmt is a valid single floating-point conversion.
+    c_format(|ptr, cap| unsafe { libc::snprintf(ptr, cap, fmt.as_ptr(), v) })
 }
 
 /// Processes the format once. Returns `Err(())` to stop all output (`\c`
@@ -234,21 +247,27 @@ fn format_once(sh: &Shell, fmt: &[u8], args: &mut Args, out: &mut Vec<u8>) -> Re
         };
         i += 1;
         let mut left = flags.contains(&b'-');
-        if width.is_some_and(|w| w < 0) {
-            left = true;
-            width = width.map(|w| -w);
-        }
-        let uwidth = width.map(|w| w as usize);
+        let uwidth = width.map(|w| {
+            if w < 0 {
+                left = true;
+            }
+            w.unsigned_abs() as usize
+        });
         let uprec = prec.filter(|&p| p >= 0).map(|p| p as usize);
         let mut spec = b"%".to_vec();
-        spec.extend_from_slice(&flags);
-        if let Some(w) = width {
+        let allow_alt = !matches!(conv, b'd' | b'i' | b'u');
+        for &f in &flags {
+            if f != b'#' || allow_alt {
+                spec.push(f);
+            }
+        }
+        if let Some(w) = uwidth {
             if left && !flags.contains(&b'-') {
                 spec.push(b'-');
             }
             spec.extend_from_slice(w.to_string().as_bytes());
         }
-        if let Some(p) = prec {
+        if let Some(p) = uprec {
             spec.push(b'.');
             spec.extend_from_slice(p.to_string().as_bytes());
         }
@@ -334,4 +353,39 @@ pub fn format(sh: &Shell, fmt: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, i32) {
         }
     }
     (out, args.status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_and_edge_specs() {
+        let sh = Shell::new();
+        let (out, status) = format(&sh, b"%600d", &[b"1".to_vec()]);
+        assert_eq!(status, 0);
+        assert_eq!(out.len(), 600);
+        assert!(!out.contains(&0));
+        assert!(out.ends_with(b"1"));
+
+        let (out, status) = format(
+            &sh,
+            b"%.*d|%.*f|%#d",
+            &[
+                b"-5".to_vec(),
+                b"42".to_vec(),
+                b"-1".to_vec(),
+                b"1.5".to_vec(),
+                b"7".to_vec(),
+            ],
+        );
+        assert_eq!(status, 0);
+        assert_eq!(out, b"42|1.500000|7");
+
+        // Must not panic on i64::MIN width or EOVERFLOW from snprintf.
+        let (out, _) = format(&sh, b"%*d", &[i64::MIN.to_string().into_bytes(), b"1".to_vec()]);
+        assert!(out.is_empty());
+        let (out, _) = format(&sh, b"%*f", &[b"3000000000".to_vec(), b"1".to_vec()]);
+        assert!(out.is_empty());
+    }
 }

@@ -13,3 +13,5 @@ printf '%.3f %e %g\n' 3.14159 12345.678 0.0001
 printf '%*d|%-*d|\n' 5 1 4 2
 printf '\101\102\n'
 printf '%d\n' abc 2>/dev/null; echo "status $?"
+printf '%600d' 1 | wc -c
+printf '%.*d|%.*f|%#d\n' -5 42 -1 1.5 7
