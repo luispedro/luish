@@ -158,10 +158,19 @@ impl Shell {
             Err(e) => e,
         };
         if e == libc::ENOENT || e == libc::ENOTDIR {
+            if alt_path.is_none() {
+                self.hash.remove(name);
+            }
             let path_var = alt_path.map_or_else(|| self.get_var(b"PATH").unwrap_or_default(), |p| p.to_vec());
-            for dir in path_var.split(|&c| c == b':').skip(idx + 1) {
-                match f(self, &join(dir, name)) {
-                    Ok(v) => return Ok(v),
+            for (offset, dir) in path_var.split(|&c| c == b':').skip(idx + 1).enumerate() {
+                let cand = join(dir, name);
+                match f(self, &cand) {
+                    Ok(v) => {
+                        if alt_path.is_none() {
+                            self.hash.insert(name.to_vec(), (cand, idx + 1 + offset));
+                        }
+                        return Ok(v);
+                    }
                     Err(x) if x != libc::ENOENT && x != libc::ENOTDIR => e = x,
                     Err(_) => {}
                 }

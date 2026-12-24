@@ -3,7 +3,7 @@
 
 use crate::lexer::{is_name_char, is_name_start};
 use crate::shell::Shell;
-use crate::vars::{AssignError, Subscript};
+use crate::vars::Subscript;
 
 /// A binary operator (also the operator of a compound assignment, and `+`
 /// and `-` as unary operators).
@@ -231,22 +231,10 @@ impl<'a> Arith<'a> {
             return Ok(());
         }
         let value = v.to_string().into_bytes();
-        let r = match &index {
-            Some(sub) => self.sh.vars.set_element(name, sub, value, false),
-            None => self.sh.vars.set(name, value).map_err(Into::into),
-        };
-        match r {
-            Ok(()) if self.sh.vartrace.is_some() => self.sh.trace_set(name),
-            Ok(()) => {}
-            Err(AssignError::Readonly) => {
-                return Err(format!("{}: is read only", String::from_utf8_lossy(name)));
-            }
-            Err(AssignError::BadSubscript) => {
-                let sub = index.unwrap_or(Subscript::Index(0));
-                return Err(format!("{}[{sub}]: bad array subscript", String::from_utf8_lossy(name)));
-            }
+        match &index {
+            Some(sub) => self.sh.try_set_element(name, sub, value, false),
+            None => self.sh.try_set_var(name, value),
         }
-        Ok(())
     }
 
     /// A variable or array element at the position, for `++` and `--`: its

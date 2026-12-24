@@ -141,7 +141,7 @@ impl Shell {
         let special = argv
             .first()
             .is_some_and(|a| matches!(builtins::lookup(a), Some((_, true))));
-        if special && argv[0] == b"exec" && argv[1..].iter().all(|a| a == b"--") {
+        if special && argv[0] == b"exec" && (argv.len() == 1 || (argv.len() == 2 && argv[1] == b"--")) {
             // `exec` without a command: the redirections persist.
             let _ = self.redirect(&cmd.redirs, false)?;
             // `exec 3< <(cmd)`: the descriptors outlive the command.
@@ -438,7 +438,7 @@ impl Shell {
             // An array assigned to `path` sets `PATH`, and to `dirstack` the
             // directory stack.
             let tied = match self.vars.special(&n) {
-                Some(s) if s.is_tied() && matches!(a.value, AssignValue::Items(_)) => Some(s),
+                Some(s) if s.is_tied() && (matches!(a.value, AssignValue::Items(_)) || a.index.is_some()) => Some(s),
                 _ => None,
             };
             match tied {

@@ -60,7 +60,13 @@ pub fn run(sh: &mut Shell, name: &[u8], args: &[Vec<u8>]) -> ExecResult {
         (Err(e), ..) | (_, Err(e), ..) | (.., Err(e), _) | (.., Err(e)) => return err(e),
     };
     let tabs = all_tabs.map(|n| (n, true)).or(tabs.map(|n| (n, false)));
-    let fd = fd.map_or(1, |n| n as i32);
+    let fd = match fd {
+        None => 1,
+        Some(n) => match i32::try_from(n) {
+            Ok(fd) => fd,
+            Err(_) => return err(format!("bad file number: {n}")),
+        },
+    };
     if !sys::fd_is_users(fd) {
         return err(format!("bad file number: {fd}"));
     }

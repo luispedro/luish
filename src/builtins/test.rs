@@ -69,12 +69,11 @@ pub(crate) fn unary(op: &[u8], a: &[u8]) -> TResult {
         b"-r" => sys::access(a, libc::R_OK),
         b"-w" => sys::access(a, libc::W_OK),
         b"-x" => sys::access(a, libc::X_OK),
-        // SAFETY: plain geteuid/getegid.
-        b"-O" => st().is_some_and(|st| st.st_uid == unsafe { libc::geteuid() }),
-        b"-G" => st().is_some_and(|st| st.st_gid == unsafe { libc::getegid() }),
+        b"-O" => st().is_some_and(|st| st.st_uid == sys::geteuid()),
+        b"-G" => st().is_some_and(|st| st.st_gid == sys::getegid()),
         b"-t" => {
             let n = parse_int(a)?;
-            sys::isatty(n as i32)
+            i32::try_from(n).is_ok_and(sys::isatty)
         }
         _ => return Err(format!("{}: unexpected operator", String::from_utf8_lossy(op))),
     })

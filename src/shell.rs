@@ -484,6 +484,18 @@ impl Shell {
     /// Assigns to (or with `append`, appends to) an element of an array: an
     /// index counts from the end if it is negative.
     pub fn set_element(&mut self, name: &[u8], sub: &Subscript, value: Vec<u8>, append: bool) -> Result<(), Flow> {
+        self.try_set_element(name, sub, value, append)
+            .map_err(|msg| self.fail(msg))
+    }
+
+    /// Assigns to an array element, or returns the error message.
+    pub fn try_set_element(
+        &mut self,
+        name: &[u8],
+        sub: &Subscript,
+        value: Vec<u8>,
+        append: bool,
+    ) -> Result<(), String> {
         let t = self.vars.transform(name);
         let (value, append) = if t.any() {
             let old = match (self.vars.get_value(name), sub) {
@@ -499,15 +511,15 @@ impl Shell {
                 // `a[i]+=expr` adds.
                 Some(o) if t.integer => {
                     let o = crate::expand::arith::parse_number(o).unwrap_or(0);
-                    let n = crate::expand::arith::eval(self, &value).map_err(|msg| self.fail(msg))?;
+                    let n = crate::expand::arith::eval(self, &value)?;
                     n.wrapping_add(o).to_string().into_bytes()
                 }
                 Some(o) => {
                     let mut o = o.clone();
                     o.extend(value);
-                    self.convert(t, o).map_err(|msg| self.fail(msg))?
+                    self.convert(t, o)?
                 }
-                None => self.convert(t, value).map_err(|msg| self.fail(msg))?,
+                None => self.convert(t, value)?,
             };
             (value, false)
         } else {
@@ -522,7 +534,7 @@ impl Shell {
                         if t.unique {
                             crate::vars::dedupe(&mut a);
                         }
-                        return self.assign_tied(s, a).map_err(|msg| self.fail(msg));
+                        return self.assign_tied(s, a);
                     }
                     Err(e) => Err(e),
                 }
@@ -539,10 +551,9 @@ impl Shell {
                 self.after_assign(name);
                 Ok(())
             }
-            Err(AssignError::Readonly) => Err(self.readonly_error(name)),
+            Err(AssignError::Readonly) => Err(readonly_message(name)),
             Err(AssignError::BadSubscript) => {
-                self.error(format!("{}[{sub}]: bad array subscript", String::from_utf8_lossy(name)));
-                Err(Flow::Error(2))
+                Err(format!("{}[{sub}]: bad array subscript", String::from_utf8_lossy(name)))
             }
         }
     }

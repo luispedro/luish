@@ -446,7 +446,7 @@ impl Vars {
             }
             Special::Seconds => {
                 let (since, base) = self.specials.seconds;
-                base + since.elapsed().as_secs() as i64
+                base.saturating_add(since.elapsed().as_secs() as i64)
             }
             Special::EpochSeconds | Special::EpochRealtime => {
                 let t = std::time::SystemTime::now()
@@ -571,10 +571,10 @@ impl Vars {
 
     /// Assigns a whole value (an array), replacing the old one.
     pub fn set_value(&mut self, name: &[u8], value: Value) -> Result<(), ReadonlyError> {
-        let var = self.entry(name);
-        if var.readonly {
+        if self.map.get(name).is_some_and(|v| v.readonly) {
             return Err(ReadonlyError);
         }
+        let var = self.entry(name);
         var.value = Some(value);
         // A special such as `RANDOM` becomes an ordinary variable.
         if let Some(s) = Special::from_name(name) {
@@ -595,13 +595,20 @@ impl Vars {
         value: Vec<u8>,
         append: bool,
     ) -> Result<(), AssignError> {
+        if self.map.get(name).is_some_and(|v| v.readonly) {
+            return Err(AssignError::Readonly);
+        }
+        if let Subscript::Index(i) = *sub {
+            let len = self.get_value(name).map_or(0, |v| v.elements().len());
+            let resolved = if i < 0 { i + len as i64 } else { i };
+            if !(0..=MAX_INDEX).contains(&resolved) {
+                return Err(AssignError::BadSubscript);
+            }
+        }
         if let Some(s) = Special::from_name(name) {
             self.specials.active &= !s.bit();
         }
         let var = self.entry(name);
-        if var.readonly {
-            return Err(AssignError::Readonly);
-        }
         let i = match sub {
             Subscript::Index(i) => *i,
             Subscript::Key(k) => {
@@ -626,13 +633,13 @@ impl Vars {
     /// Appends elements to an array (`a+=(x y)`), making the variable an
     /// array.
     pub fn append_elements(&mut self, name: &[u8], items: Vec<Vec<u8>>) -> Result<(), ReadonlyError> {
+        if self.map.get(name).is_some_and(|v| v.readonly) {
+            return Err(ReadonlyError);
+        }
         if let Some(s) = Special::from_name(name) {
             self.specials.active &= !s.bit();
         }
         let var = self.entry(name);
-        if var.readonly {
-            return Err(ReadonlyError);
-        }
         let a = var
             .value
             .get_or_insert_with(|| Value::Array(Box::default()))
@@ -649,13 +656,13 @@ impl Vars {
         pairs: Vec<(Vec<u8>, Vec<u8>)>,
         append: bool,
     ) -> Result<(), ReadonlyError> {
+        if self.map.get(name).is_some_and(|v| v.readonly) {
+            return Err(ReadonlyError);
+        }
         if let Some(s) = Special::from_name(name) {
             self.specials.active &= !s.bit();
         }
         let var = self.entry(name);
-        if var.readonly {
-            return Err(ReadonlyError);
-        }
         if !append || !matches!(var.value, Some(Value::Assoc(_))) {
             var.value = Some(Value::Assoc(Box::default()));
         }
@@ -676,6 +683,10 @@ impl Vars {
                 return Err(ReadonlyError);
             }
             if self.assign_special(s, &value) {
+                // Drop any prior ordinary/array value that would shadow the special.
+                if let Some(v) = self.map.get_mut(name) {
+                    v.value = None;
+                }
                 return Ok(());
             }
         }

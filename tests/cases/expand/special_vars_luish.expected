@@ -12,3 +12,6 @@ ignored
 readonly
 x
 gid
+gid_ro
+random_restored
+path_temp_ok

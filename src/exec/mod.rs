@@ -419,6 +419,8 @@ impl Shell {
                         Err(Flow::Break(n)) => {
                             if n > 1 {
                                 r = Err(Flow::Break(n - 1));
+                            } else {
+                                status = 0;
                             }
                             break;
                         }
@@ -427,6 +429,7 @@ impl Shell {
                                 r = Err(Flow::Continue(n - 1));
                                 break;
                             }
+                            status = 0;
                         }
                         Err(e) => {
                             r = Err(e);
@@ -492,6 +495,8 @@ impl Shell {
                         Err(Flow::Break(n)) => {
                             if n > 1 {
                                 r = Err(Flow::Break(n - 1));
+                            } else {
+                                status = 0;
                             }
                             break;
                         }
@@ -500,6 +505,7 @@ impl Shell {
                                 r = Err(Flow::Continue(n - 1));
                                 break;
                             }
+                            status = 0;
                         }
                         Err(e) => {
                             r = Err(e);

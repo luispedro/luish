@@ -32,3 +32,14 @@ f() { local GID=x; echo $GID; }
 f
 GID=y true
 case $GID in *[!0-9]*|'') echo bad;; *) echo gid;; esac
+# Failed array assignment to a readonly special must not deactivate it.
+(readonly GID; GID[0]=x) 2>/dev/null || true
+case $GID in *[!0-9]*|'') echo bad;; *) echo gid_ro;; esac
+# Re-assigning RANDOM after making it an array restores RANDOM.
+RANDOM=(a b)
+RANDOM=7
+case $RANDOM in *[!0-9]*|'') echo bad;; *) echo random_restored;; esac
+# Temporary subscripted assignment to tied `path` must not leak into PATH.
+old_path=$PATH
+path[0]=/nonexistent/tmp true
+[ "$PATH" = "$old_path" ] && echo path_temp_ok

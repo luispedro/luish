@@ -111,7 +111,7 @@ impl Shell {
                 _ => self.get_var(a).is_some(),
             },
             b'N' => sys::stat(a).is_some_and(|st| (st.st_atime, st.st_atime_nsec) <= (st.st_mtime, st.st_mtime_nsec)),
-            b't' => crate::builtins::parse_uint(a).is_some_and(|n| sys::isatty(n as i32)),
+            b't' => crate::builtins::parse_uint(a).is_some_and(|n| i32::try_from(n).is_ok_and(sys::isatty)),
             _ => test::unary(&[b'-', op], a).unwrap_or(false),
         }
     }
@@ -167,8 +167,9 @@ impl Shell {
         if rc != 0 {
             let mut buf = [0u8; 256];
             // SAFETY: `regerror` writes a NUL-terminated message of at most
-            // `buf.len()` bytes.
-            unsafe { libc::regerror(rc, preg.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+            // `buf.len()` bytes; passing NULL for `preg` is valid after a
+            // failed `regcomp`.
+            unsafe { libc::regerror(rc, std::ptr::null(), buf.as_mut_ptr().cast(), buf.len()) };
             let msg = CStr::from_bytes_until_nul(&buf).map(CStr::to_bytes).unwrap_or_default();
             // As in zsh, the condition is false.
             self.error([b"failed to compile regex: ", msg].concat());

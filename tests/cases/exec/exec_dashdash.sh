@@ -4,3 +4,5 @@ exec -- 3>&1
 echo stdout 1>&3
 $SH -c 'exec -- echo hi'
 echo "status $?"
+$SH -c 'exec -- --' 2>/dev/null
+echo "dashdash $?"
