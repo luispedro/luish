@@ -7,15 +7,17 @@
 //! the terminal as it comes, and the other messages go to the main thread,
 //! which a byte on a pipe wakes while it waits for the terminal.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
 use super::escape::{self, Action, Escapes};
 use super::{COPY, Dec, Enc, MAGIC, Reader, VERSION, msg, write_frame};
 use crate::builtins::internal::BUILD_ID;
-use crate::interactive::remote::{self as editor, Link};
+use crate::interactive::remote::{self as editor, Link, Reply};
 use crate::sys;
 
 /// A message from the server, or None when the connection has gone.
@@ -25,6 +27,12 @@ type Event = Option<(u8, Vec<u8>)>;
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 /// Set when the window size changes.
 static RESIZED: AtomicBool = AtomicBool::new(false);
+/// True while fd 0 is in raw mode, so `SIGTERM`/`SIGHUP` can restore
+/// `SAVED_TERMIOS` via async-signal-safe `tcsetattr`.
+static RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Original cooked termios of fd 0, initialized once before installing
+/// `on_term` and read-only thereafter.
+static mut SAVED_TERMIOS: libc::termios = unsafe { std::mem::zeroed() };
 
 fn fail(what: &str) -> ! {
     let msg = format!("luish: {what}\n");
@@ -359,6 +367,20 @@ struct Conn {
     /// The transport's stdin.
     to: i32,
     events: Receiver<Event>,
+    /// Non-reply events (e.g. `msg::EXIT` or disconnect `None`) observed while
+    /// the line editor was waiting for Tab/lookup replies, preserved for the
+    /// main client loop.
+    pending: RefCell<VecDeque<Event>>,
+}
+
+impl Conn {
+    fn pop_pending(&self) -> Option<Event> {
+        self.pending.borrow_mut().pop_front()
+    }
+
+    fn next_event(&self) -> Option<Event> {
+        self.pop_pending().or_else(|| self.events.try_recv().ok())
+    }
 }
 
 impl Link for Rc<Conn> {
@@ -366,10 +388,25 @@ impl Link for Rc<Conn> {
         write_frame(self.to, kind, data)
     }
 
-    fn reply(&self, wait: Option<Duration>) -> Option<(u8, Vec<u8>)> {
+    fn reply(&self, wait: Option<Duration>) -> Reply {
         match wait {
-            None => self.events.recv().ok().flatten(),
-            Some(w) => self.events.recv_timeout(w).unwrap_or_default(),
+            None => match self.events.recv() {
+                Ok(Some((kind, data))) => Reply::Frame(kind, data),
+                Ok(None) | Err(_) => Reply::Disconnected,
+            },
+            Some(w) => match self.events.recv_timeout(w) {
+                Ok(Some((kind, data))) => Reply::Frame(kind, data),
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => Reply::Disconnected,
+                Err(RecvTimeoutError::Timeout) => Reply::Timeout,
+            },
+        }
+    }
+
+    fn stash(&self, event: Option<(u8, Vec<u8>)>) {
+        self.pending.borrow_mut().push_back(event);
+        let fd = WAKE.load(Ordering::Relaxed);
+        if fd >= 0 {
+            let _ = sys::write_all(fd, b"x");
         }
     }
 }
@@ -480,7 +517,11 @@ fn connect(cmd: &[Vec<u8>], image: Option<Image>, escape: Option<u8>) -> ! {
     WAKE.store(wake_wr, Ordering::Relaxed);
     let (tx, rx) = sync_channel(256);
     std::thread::spawn(move || read_server(from, from_rd, tx, wake_wr));
-    let conn = Rc::new(Conn { to: to_wr, events: rx });
+    let conn = Rc::new(Conn {
+        to: to_wr,
+        events: rx,
+        pending: RefCell::new(VecDeque::new()),
+    });
     if !editor::init_client(Box::new(conn.clone()), escape) {
         fail("cannot start the line editor");
     }
@@ -535,6 +576,21 @@ extern "C" fn on_winch(_: libc::c_int) {
     }
 }
 
+extern "C" fn on_term(sig: libc::c_int) {
+    if RAW_ACTIVE.swap(false, Ordering::AcqRel) {
+        // SAFETY: `SAVED_TERMIOS` was initialized once before `on_term` was
+        // installed and is never written again; `tcsetattr` is async-signal-safe.
+        unsafe {
+            libc::tcsetattr(0, libc::TCSANOW, &raw const SAVED_TERMIOS);
+        }
+    }
+    // SAFETY: `SA_RESETHAND` reset `sig` to `SIG_DFL`; re-raising terminates
+    // with the original signal once the handler returns.
+    unsafe {
+        libc::raise(sig);
+    }
+}
+
 /// Exits when the connection has gone without the shell's status: with
 /// the transport's status (as ssh's 255 for a connection that failed).
 fn gone(pid: i32) -> ! {
@@ -565,6 +621,22 @@ struct Client {
 
 impl Client {
     fn run(mut self) -> ! {
+        // SAFETY: `SAVED_TERMIOS` is written once here before any signal
+        // handler that reads it is installed, and never mutated again.
+        if let Some(t) = self.saved {
+            unsafe {
+                SAVED_TERMIOS = t;
+                for sig in [libc::SIGTERM, libc::SIGHUP] {
+                    let mut old: libc::sigaction = std::mem::zeroed();
+                    if libc::sigaction(sig, std::ptr::null(), &mut old) == 0 && old.sa_sigaction != libc::SIG_IGN {
+                        let mut sa: libc::sigaction = std::mem::zeroed();
+                        sa.sa_sigaction = on_term as *const () as usize;
+                        sa.sa_flags = libc::SA_RESETHAND;
+                        libc::sigaction(sig, &sa, std::ptr::null_mut());
+                    }
+                }
+            }
+        }
         // SAFETY: a handler that only stores and writes.
         unsafe {
             let mut sa: libc::sigaction = std::mem::zeroed();
@@ -595,7 +667,7 @@ impl Client {
             if fds[1].revents != 0 {
                 let mut buf = [0u8; 256];
                 let _ = sys::read(self.wake, &mut buf, false);
-                while let Ok(e) = self.conn.events.try_recv() {
+                while let Some(e) = self.conn.next_event() {
                     self.event(e);
                 }
                 // The editor may have read the keys that were waiting.
@@ -735,6 +807,19 @@ impl Client {
                 let reply = editor::client_line(&data, unsent, held, |a| self.escape(a, true))
                     .unwrap_or_else(|| fail("the server sent a request this client can't read"));
                 sent.fill(0);
+                // If `msg::EXIT` or a disconnect arrived during editing (and was
+                // stashed by Tab/lookup), handle it before writing `msg::LINE`.
+                if self
+                    .conn
+                    .pending
+                    .borrow()
+                    .iter()
+                    .any(|e| matches!(e, None | Some((msg::EXIT, _))))
+                {
+                    while let Some(e) = self.conn.pop_pending() {
+                        self.event(e);
+                    }
+                }
                 // The command runs with the window's size.
                 self.send_size();
                 // Raw before the line goes, so that the keys typed once the
@@ -770,10 +855,12 @@ impl Client {
             // SAFETY: a valid termios.
             unsafe { libc::cfmakeraw(&mut t) };
             sys::tcsetattr(0, &t);
+            RAW_ACTIVE.store(true, Ordering::Release);
         }
     }
 
     fn cooked(&self) {
+        RAW_ACTIVE.store(false, Ordering::Release);
         if let Some(t) = &self.saved {
             sys::tcsetattr(0, t);
         }

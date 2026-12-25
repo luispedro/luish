@@ -170,13 +170,23 @@ fn typeahead() -> Vec<u8> {
     out
 }
 
+/// Result of waiting for a reply frame on a [`Link`].
+pub enum Reply {
+    Frame(u8, Vec<u8>),
+    Timeout,
+    Disconnected,
+}
+
 /// The client's connection to the server (see `remote/client.rs`).
 pub trait Link {
     /// Sends a message to the shell. False if the connection has gone.
     fn send(&self, kind: u8, data: &[u8]) -> bool;
     /// The next message from the shell, waiting at most `wait` (or until
-    /// one comes, if None). None if none came, or the connection has gone.
-    fn reply(&self, wait: Option<Duration>) -> Option<(u8, Vec<u8>)>;
+    /// one comes, if None).
+    fn reply(&self, wait: Option<Duration>) -> Reply;
+    /// Buffers an unrelated frame or disconnect event (`None`) so the main
+    /// client loop receives it once editing returns.
+    fn stash(&self, event: Option<(u8, Vec<u8>)>);
 }
 
 /// Sets up the client's line editor, which asks `link` what Tab does and
@@ -358,7 +368,7 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
         }
         loop {
             match link.reply(None) {
-                Some((msg::TAB_REPLY, data)) => {
+                Reply::Frame(msg::TAB_REPLY, data) => {
                     let tab = decode_tab(&mut Dec::new(&data)).filter(|t| {
                         let start = match t {
                             Tab::Expand(s, _) | Tab::Matches(s, _) => *s,
@@ -367,9 +377,19 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
                     });
                     return tab.unwrap_or_else(none);
                 }
-                Some((msg::LOOKUP_REPLY, data)) => store_lookup(&data),
-                Some(_) => {}
-                None => return none(),
+                Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(kind, data) => {
+                    let exit = kind == msg::EXIT;
+                    link.stash(Some((kind, data)));
+                    if exit {
+                        return none();
+                    }
+                }
+                Reply::Disconnected => {
+                    link.stash(None);
+                    return none();
+                }
+                Reply::Timeout => return none(),
             }
         }
     })
@@ -381,9 +401,18 @@ fn lookup(q: Query, path: &[u8]) -> Option<Found> {
     LINK.with_borrow(|link| {
         let link = link.as_ref()?;
         // The answers that came since.
-        while let Some((kind, data)) = link.reply(Some(Duration::ZERO)) {
-            if kind == msg::LOOKUP_REPLY {
-                store_lookup(&data);
+        loop {
+            match link.reply(Some(Duration::ZERO)) {
+                Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(kind, data) => {
+                    link.stash(Some((kind, data)));
+                    break;
+                }
+                Reply::Disconnected => {
+                    link.stash(None);
+                    return None;
+                }
+                Reply::Timeout => break,
             }
         }
         let key = (q, path.to_vec());
@@ -402,12 +431,22 @@ fn lookup(q: Query, path: &[u8]) -> Option<Found> {
             if left.is_zero() {
                 return None;
             }
-            let (kind, data) = link.reply(Some(left))?;
-            if kind == msg::LOOKUP_REPLY {
-                store_lookup(&data);
-                if let Some(Some(found)) = LOOKUPS.with_borrow(|l| l.get(&key).cloned()) {
-                    return Some(found);
+            match link.reply(Some(left)) {
+                Reply::Frame(msg::LOOKUP_REPLY, data) => {
+                    store_lookup(&data);
+                    if let Some(Some(found)) = LOOKUPS.with_borrow(|l| l.get(&key).cloned()) {
+                        return Some(found);
+                    }
                 }
+                Reply::Frame(kind, data) => {
+                    link.stash(Some((kind, data)));
+                    return None;
+                }
+                Reply::Disconnected => {
+                    link.stash(None);
+                    return None;
+                }
+                Reply::Timeout => return None,
             }
         }
     })
@@ -818,5 +857,42 @@ mod tests {
             decode_found(&mut Dec::new(&e.buf)),
             Some(Found::Names(Some(vec![b"a".to_vec()])))
         );
+    }
+
+    #[test]
+    fn remote_tab_and_lookup_stash_unexpected_events() {
+        use std::collections::VecDeque;
+
+        type Stashed = Rc<RefCell<Vec<Option<(u8, Vec<u8>)>>>>;
+
+        struct MockLink {
+            incoming: RefCell<VecDeque<Reply>>,
+            stashed: Stashed,
+        }
+        impl Link for MockLink {
+            fn send(&self, _: u8, _: &[u8]) -> bool {
+                true
+            }
+            fn reply(&self, _: Option<Duration>) -> Reply {
+                self.incoming.borrow_mut().pop_front().unwrap_or(Reply::Timeout)
+            }
+            fn stash(&self, event: Option<(u8, Vec<u8>)>) {
+                self.stashed.borrow_mut().push(event);
+            }
+        }
+
+        let stashed = Rc::new(RefCell::new(Vec::new()));
+        let mock = MockLink {
+            incoming: RefCell::new(VecDeque::from([
+                Reply::Frame(msg::EXIT, vec![0, 0, 0, 7]),
+                Reply::Disconnected,
+            ])),
+            stashed: Rc::clone(&stashed),
+        };
+        LINK.set(Some(Box::new(mock)));
+        let _ = remote_tab(b"ls", b"");
+        let _ = lookup(Query::Dir, b"/tmp");
+        LINK.set(None);
+        assert_eq!(*stashed.borrow(), vec![Some((msg::EXIT, vec![0, 0, 0, 7])), None]);
     }
 }
