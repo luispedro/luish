@@ -1524,7 +1524,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   `prompt.percent` is (parameters are the extension's to expand). Test: `tests/plugins/expand_prompt.sh`.
 - **`fs::realpath`** is `realpath(3)` (Rust's `canonicalize`): physical, so `..` after a symbolic link is the target's
   parent (unlike `cd`'s logical paths and `fs::find_up`), and relative to the process's directory, which `cd` keeps
-  as the shell's. A path that doesn't exist gives `()`. Test: `tests/plugins/fs.sh`.
+  as the shell's. A path that doesn't exist gives `()`. **`fs::mktemp`** uses `sys::mkstemp` (`mkostemp` with
+  `O_CLOEXEC`, mode `0600`, `O_CREAT | O_EXCL`) in `$TMPDIR` (falling back to `/tmp` when unset or empty), rejecting
+  prefixes containing `/` and closing the fd before returning the path (or `()` on error); **`fs::write_file`** writes
+  via `std::fs::write` (preserving an existing file's mode and round-tripping escaped bytes through `to_bytes`) and
+  **`fs::remove`** unlinks a single file via `std::fs::remove_file`, both returning `bool`. Test: `tests/plugins/fs.sh`.
 - **`json::parse` and `json::read_file`** (`plugins/json.rs`): a zero-dependency RFC 8259 parser directly into
   `rhai::Dynamic` (objects as `Map`, arrays as `Array`, integers fitting `i64` as `i64`, other finite numbers as `f64`,
   booleans as `bool`, `null` as `()`), capped at 128 levels of nesting. Unlike Rhai's `parse_json`, any JSON value is

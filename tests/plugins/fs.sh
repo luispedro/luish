@@ -44,11 +44,38 @@ print(`find_up: ${fs::find_up("f")?.sub_string(home.len())} ${fs::find_up("nosuc
 sh::run("cd a/b/c");
 print(`find_up: ${fs::find_up("f").sub_string(home.len())} ${fs::find_up("b").sub_string(home.len())} ${fs::find_up("c", "..").sub_string(home.len())}`);
 print(`find_up: ${fs::find_up("d", "../../../d/sub").sub_string(home.len())} ${fs::find_up("etc", "/")}`);
+sh::run("cd ../../..");
+
+// mktemp, write_file, remove: safe temp files and single-file mutations.
+sh::setvar("TMPDIR", home + "/tmp");
+let t1 = fs::mktemp("pathed.");
+let t2 = fs::mktemp("pathed.");
+let tdef = fs::mktemp();
+print(`mktemp: ${t1 != () && t2 != () && t1 != t2} ${t1.starts_with(home + "/tmp/pathed.")} ${tdef.starts_with(home + "/tmp/luish.")}`);
+print(`mktemp mode: ${sh::capture(["stat", "-c", "%a", t1]).out}`);
+print(`mktemp bad prefix: ${fs::mktemp("sub/escape") == ()}`);
+print(`write_file: ${fs::write_file(t1, "alpha\nbeta\n")} ${fs::read_file(t1) == "alpha\nbeta\n"} ${sh::capture(["stat", "-c", "%a", t1]).out}`);
+print(`write_file overwrite: ${fs::write_file(t1, "gamma")} ${fs::read_file(t1)}`);
+print(`write_file bad: ${fs::write_file("d", "x")} ${fs::write_file("no/such/dir/f", "x")} ${fs::write_file("", "x")}`);
+print(`remove: ${fs::remove(t1)} ${fs::exists(t1)} ${fs::remove(t1)} ${fs::remove("d")}`);
+fs::remove(t2);
+fs::remove(tdef);
+// Unlink removes a symlink without removing its target.
+print(`remove link: ${fs::remove("link")} ${fs::is_link("link")} ${fs::exists("f")}`);
+// Bad TMPDIR returns (); empty TMPDIR falls back to /tmp.
+sh::setvar("TMPDIR", home + "/no-such-tmp");
+print(`mktemp missing dir: ${fs::mktemp("x.") == ()}`);
+sh::setvar("TMPDIR", "");
+let ttmp = fs::mktemp("luish-test.");
+print(`mktemp empty TMPDIR: ${ttmp.starts_with("/tmp/luish-test.")} ${fs::remove(ttmp)}`);
 P
+mkdir tmp
 __luish_internal plugin load ./fs.rhai
 echo "load: $?"
 [ "$BIN" = "$(printf 'x\377y')" ] && echo "binary contents"
 cat > nul.rhai <<'P'
-try { fs::exists("a\x00b"); } catch (e) { print(`nul: ${e}`); }
+for f in [|| fs::exists("a\x00b"), || fs::mktemp("a\x00b"), || fs::write_file("a\x00b", "x"), || fs::remove("a\x00b")] {
+    try { f.call(); } catch (e) { print(`nul: ${e}`); }
+}
 P
 __luish_internal plugin load ./nul.rhai

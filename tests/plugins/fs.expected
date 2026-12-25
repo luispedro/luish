@@ -31,6 +31,19 @@ binary name: true 3
 find_up: /f none
 find_up: /f /a/b /a/b/c
 find_up: /d /etc
+mktemp: true true true
+mktemp mode: 600
+mktemp bad prefix: true
+write_file: true true 600
+write_file overwrite: true gamma
+write_file bad: false false false
+remove: true false false false
+remove link: true false true
+mktemp missing dir: true
+mktemp empty TMPDIR: true true
 load: 0
 binary contents
+nul: string contains a NUL byte
+nul: string contains a NUL byte
+nul: string contains a NUL byte
 nul: string contains a NUL byte
