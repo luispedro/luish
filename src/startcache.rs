@@ -879,13 +879,21 @@ pub fn finish_startup(sh: &mut Shell, mut run: Run) {
     save(sh, &mut run, b"startup");
 }
 
-/// Exclusive `flock` on `<cache>.lock` so concurrent shell startups don't
-/// clobber each other's startup cache entries.
+/// Exclusive `flock` on `<dir>/.<name>.lock` (hidden dotfile so globs like
+/// `rc-*` and `ls` in the cache directory only see cache files) so concurrent
+/// shell startups don't clobber each other's startup cache entries.
 struct CacheLock(i32);
 
 impl CacheLock {
+    fn lock_path(path: &[u8]) -> Vec<u8> {
+        match path.iter().rposition(|&c| c == b'/') {
+            Some(i) => [&path[..=i], b".", &path[i + 1..], b".lock"].concat(),
+            None => [b".", path, b".lock"].concat(),
+        }
+    }
+
     fn acquire(path: &[u8]) -> Option<CacheLock> {
-        let lock = [path, b".lock"].concat();
+        let lock = Self::lock_path(path);
         let fd = sys::open(&lock, libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o600).ok()?;
         loop {
             // SAFETY: blocking flock on an fd we own.
