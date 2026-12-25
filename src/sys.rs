@@ -299,17 +299,35 @@ pub fn pipe() -> Result<(i32, i32), i32> {
     }
 }
 
-/// `poll(2)` on `fds`, without a timeout, retried on EINTR.
+/// `poll(2)` on `fds`, optionally bounded by `deadline`, retried on EINTR.
+/// Returns `Ok(true)` if at least one descriptor is ready, or `Ok(false)` on
+/// timeout.
 #[cfg(feature = "plugins")]
-pub fn poll(fds: &mut [libc::pollfd]) -> Result<(), i32> {
+pub fn poll_until(fds: &mut [libc::pollfd], deadline: Option<std::time::Instant>) -> Result<bool, i32> {
     loop {
+        let timeout_ms = match deadline {
+            None => -1,
+            Some(d) => {
+                let rem = d.saturating_duration_since(std::time::Instant::now());
+                rem.as_millis().min(i32::MAX as u128) as i32
+            }
+        };
         // SAFETY: a valid array of `pollfd`s, of the length given.
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } >= 0 {
-            return Ok(());
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+        if r > 0 {
+            return Ok(true);
+        }
+        if r == 0 {
+            return Ok(false);
         }
         let e = errno();
         if e != libc::EINTR {
             return Err(e);
+        }
+        if let Some(d) = deadline
+            && std::time::Instant::now() >= d
+        {
+            return Ok(false);
         }
     }
 }

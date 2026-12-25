@@ -237,6 +237,7 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
             return error("cannot fork");
         };
         if pid == 0 {
+            super::rhai::reset_child();
             sys::close(r);
             let _ = sys::dup_to_stdio(w, 1);
             if let Ok(null) = sys::open(b"/dev/null", libc::O_RDWR, 0) {
@@ -256,15 +257,12 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
             sys::exit(127);
         }
         sys::close(w);
-        let mut out = Vec::new();
-        let mut buf = [0u8; 4096];
-        while let Ok(n) = sys::read(r, &mut buf, false) {
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&buf[..n]);
+        let (mut read, timed_out) = super::read_pipes_until(&[r], super::rhai::deadline());
+        if timed_out {
+            super::terminate_child(sh, pid);
+            return super::rhai::timeout_err();
         }
-        sys::close(r);
+        let out = read.swap_remove(0);
         Ok((sh.wait_for(pid) == 0).then_some(out))
     })
 }

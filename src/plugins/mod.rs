@@ -811,7 +811,7 @@ const PLUGIN_VARS: [&[u8]; 3] = [b"LUISH_PLUGIN_DIR", b"LUISH_PLUGIN_NAME", b"LU
 #[cfg(feature = "plugins")]
 /// Runs `f` with `LUISH_PLUGIN_DIR` and `LUISH_PLUGIN_NAME` set to `dir`
 /// and `name`, and the associative array `LUISH_PLUGIN_OPTIONS` to
-/// `options`, and puts them back afterwards.
+/// `options`, and puts them back afterwards (including on panic).
 pub(super) fn with_plugin_vars<R>(
     sh: &mut Shell,
     dir: &[u8],
@@ -819,7 +819,21 @@ pub(super) fn with_plugin_vars<R>(
     options: &PluginOptions,
     f: impl FnOnce(&mut Shell) -> R,
 ) -> R {
-    use crate::vars::Value;
+    use crate::vars::{Value, Var};
+
+    struct Guard<'a> {
+        sh: &'a mut Shell,
+        saved: [Option<Var>; 3],
+    }
+
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            for (v, var) in PLUGIN_VARS.iter().zip(self.saved.iter_mut()) {
+                self.sh.vars.restore(v.to_vec(), var.take());
+            }
+        }
+    }
+
     let saved = PLUGIN_VARS.map(|v| sh.vars.take(v));
     let mut h = crate::vars::Assoc::default();
     for (k, v) in options {
@@ -831,17 +845,14 @@ pub(super) fn with_plugin_vars<R>(
         Value::Assoc(Box::new(h)),
     ];
     for (v, value) in PLUGIN_VARS.iter().zip(values) {
-        let var = crate::vars::Var {
+        let var = Var {
             value: Some(value),
             ..Default::default()
         };
         sh.vars.restore(v.to_vec(), Some(var));
     }
-    let r = f(sh);
-    for (v, var) in PLUGIN_VARS.iter().zip(saved) {
-        sh.vars.restore(v.to_vec(), var);
-    }
-    r
+    let guard = Guard { sh, saved };
+    f(guard.sh)
 }
 
 #[cfg(feature = "plugins")]
@@ -1079,7 +1090,12 @@ fn capture(sh: &mut Shell, script: &[u8]) -> Result<(i32, Vec<u8>), &'static str
         sh.child_exit(res);
     }
     sys::close(w);
-    let out = read_pipes(&[r]).swap_remove(0);
+    let (mut read, timed_out) = read_pipes_until(&[r], rhai::deadline());
+    if timed_out {
+        terminate_child(sh, pid);
+        return Err(rhai::TIMEOUT);
+    }
+    let out = read.swap_remove(0);
     Ok((sh.wait_for(pid), out))
 }
 
@@ -1176,7 +1192,11 @@ fn capture_argv_env(
         sys::close(ew);
         fds.push(er);
     }
-    let mut read = read_pipes(&fds);
+    let (mut read, timed_out) = read_pipes_until(&fds, rhai::deadline());
+    if timed_out {
+        terminate_child(sh, pid);
+        return Err(rhai::TIMEOUT);
+    }
     let err = if read.len() > 1 {
         read.pop().unwrap_or_default()
     } else {
@@ -1187,13 +1207,31 @@ fn capture_argv_env(
 }
 
 #[cfg(feature = "plugins")]
+/// Terminates and reaps a timed-out helper child process.
+pub(super) fn terminate_child(sh: &mut Shell, pid: i32) {
+    use crate::sys;
+    let _ = sys::kill(pid, libc::SIGTERM);
+    for _ in 0..10 {
+        if let Ok(Some(_)) = sys::waitpid(pid, libc::WNOHANG) {
+            return;
+        }
+        // SAFETY: empty poll used as a brief 5ms wait without signals.
+        unsafe { libc::poll(std::ptr::null_mut(), 0, 5) };
+    }
+    let _ = sys::kill(pid, libc::SIGKILL);
+    let _ = sh.wait_for(pid);
+}
+
+#[cfg(feature = "plugins")]
 /// Reads the pipes `fds` to their ends, together, so that a writer that
 /// fills one while another is being read doesn't block, and closes them.
-fn read_pipes(fds: &[i32]) -> Vec<Vec<u8>> {
+/// Stops early and returns `timed_out = true` if `deadline` expires.
+pub(super) fn read_pipes_until(fds: &[i32], deadline: Option<std::time::Instant>) -> (Vec<Vec<u8>>, bool) {
     use crate::sys;
     let mut data = vec![Vec::new(); fds.len()];
     let mut open: Vec<usize> = (0..fds.len()).collect();
     let mut buf = [0u8; 4096];
+    let mut timed_out = false;
     while !open.is_empty() {
         let mut polled: Vec<_> = open
             .iter()
@@ -1203,8 +1241,13 @@ fn read_pipes(fds: &[i32]) -> Vec<Vec<u8>> {
                 revents: 0,
             })
             .collect();
-        if sys::poll(&mut polled).is_err() {
-            break;
+        match sys::poll_until(&mut polled, deadline) {
+            Ok(true) => {}
+            Ok(false) => {
+                timed_out = true;
+                break;
+            }
+            Err(_) => break,
         }
         let mut still = Vec::with_capacity(open.len());
         for (p, &i) in polled.iter().zip(&open) {
@@ -1222,7 +1265,7 @@ fn read_pipes(fds: &[i32]) -> Vec<Vec<u8>> {
     for &fd in fds {
         sys::close(fd);
     }
-    data
+    (data, timed_out)
 }
 
 /// For `plugin list-available`: the plugins in the plugin directory and

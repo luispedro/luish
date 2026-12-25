@@ -74,6 +74,11 @@ pub enum Script<'a> {
 /// How long a completer may run (with those it hands the line over to).
 const COMPLETE_BUDGET: Duration = Duration::from_secs(2);
 
+/// How long interactive hooks (`precmd`, `preexec`, `chpwd`, `prompt-vars`,
+/// `prompt-rewrite`) may run before being stopped so a stuck plugin cannot
+/// freeze the prompt.
+const HOOK_BUDGET: Duration = Duration::from_secs(2);
+
 /// How many times a completer may hand the line over to another one.
 const MAX_DELEGATIONS: usize = 4;
 
@@ -120,7 +125,44 @@ thread_local! {
 /// are not errors to report: the shell is exiting, or SIGINT arrived.
 const EXITING: &str = "luish:exit";
 const INTERRUPTED: &str = "luish:interrupt";
-const TIMEOUT: &str = "luish:timeout";
+pub(super) const TIMEOUT: &str = "luish:timeout";
+
+pub(super) fn deadline() -> Option<Instant> {
+    DEADLINE.get()
+}
+
+pub(super) fn timeout_err<T>() -> RhaiResult<T> {
+    Err(stop(TIMEOUT))
+}
+
+struct DeadlineGuard(Option<Instant>);
+
+impl DeadlineGuard {
+    fn push(budget: Duration) -> DeadlineGuard {
+        let want = Instant::now() + budget;
+        let prev = DEADLINE.get();
+        let next = Some(prev.map_or(want, |p| p.min(want)));
+        DEADLINE.set(next);
+        DeadlineGuard(prev)
+    }
+}
+
+impl Drop for DeadlineGuard {
+    fn drop(&mut self) {
+        DEADLINE.set(self.0);
+    }
+}
+
+struct RunningGuard<'a> {
+    running: &'a RefCell<Vec<HookKind>>,
+    kinds: &'a [HookKind],
+}
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.running.borrow_mut().retain(|k| !self.kinds.contains(k));
+    }
+}
 
 fn stop(why: &str) -> Box<EvalAltResult> {
     EvalAltResult::ErrorTerminated(why.into(), Position::NONE).into()
@@ -448,6 +490,7 @@ fn register(f: FnPtr, add: impl FnOnce(&Host, Callback)) -> RhaiResult<()> {
 fn capture_sh(sh: &mut Shell, script: &[u8]) -> RhaiResult<rhai::Map> {
     match super::capture(sh, script) {
         Ok((status, out)) => Ok(captured(status, out, None)),
+        Err(TIMEOUT) => timeout_err(),
         Err(e) => error(format!("capture_sh: {e}")),
     }
 }
@@ -490,6 +533,7 @@ fn capture(argv: rhai::Array, stderr: &str) -> RhaiResult<rhai::Map> {
     let (words, mode) = capture_args("capture", argv, stderr)?;
     with_shell(|sh| match super::capture_argv(sh, &words, mode) {
         Ok((status, out, err)) => Ok(captured(status, out, (mode == super::Stderr::Return).then_some(err))),
+        Err(TIMEOUT) => timeout_err(),
         Err(e) => error(format!("capture: {e}")),
     })
 }
@@ -510,6 +554,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai:
         if ttl == 0 {
             return match super::capture_argv(sh, &words, mode) {
                 Ok((status, out, err)) => Ok(result(status, out, err)),
+                Err(TIMEOUT) => timeout_err(),
                 Err(e) => error(format!("capture_cached: {e}")),
             };
         }
@@ -531,6 +576,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai:
                     .insert(key, ttl as u64, status, out, err, Instant::now());
                 Ok(r)
             }
+            Err(TIMEOUT) => timeout_err(),
             Err(e) => error(format!("capture_cached: {e}")),
         }
     })
@@ -1414,7 +1460,14 @@ impl Host {
                 HookArg::Int(n) => (n as rhai::INT).into(),
             })
             .collect();
+        let kinds = [kind];
         self.running.borrow_mut().push(kind);
+        let _running = RunningGuard {
+            running: &self.running,
+            kinds: &kinds,
+        };
+        let _deadline = matches!(kind, HookKind::Precmd | HookKind::Preexec | HookKind::Chpwd)
+            .then(|| DeadlineGuard::push(HOOK_BUDGET));
         let saved = sh.last_status;
         let mut result = Ok(());
         for h in hooks {
@@ -1435,7 +1488,6 @@ impl Host {
             }
         }
         sh.last_status = saved;
-        self.running.borrow_mut().retain(|&k| k != kind);
         result
     }
 
@@ -1473,6 +1525,11 @@ impl Host {
             return Ok(None);
         }
         self.running.borrow_mut().extend(kinds);
+        let _running = RunningGuard {
+            running: &self.running,
+            kinds: &kinds,
+        };
+        let _deadline = DeadlineGuard::push(HOOK_BUDGET);
         let saved = sh.last_status;
         let saved_lineno = sh.lineno;
         // Only the changes made by `prompt-vars` are undone: what a
@@ -1503,7 +1560,6 @@ impl Host {
         }
         sh.last_status = saved;
         sh.lineno = saved_lineno;
-        self.running.borrow_mut().retain(|k| !kinds.contains(k));
         result
     }
 
@@ -1682,9 +1738,8 @@ impl Host {
     /// below the command line in an interactive shell. `$?` is kept.
     pub fn complete(&self, sh: &mut Shell, words: &[Vec<u8>], index: usize) -> Result<Completion, Flow> {
         let saved = sh.last_status;
-        let deadline = DEADLINE.replace(Some(Instant::now() + COMPLETE_BUDGET));
+        let _deadline = DeadlineGuard::push(COMPLETE_BUDGET);
         let r = self.complete_chain(sh, words.to_vec(), index);
-        DEADLINE.set(deadline);
         sh.last_status = saved;
         r
     }
@@ -1816,8 +1871,13 @@ impl Cwd {
         true
     }
 
-    fn restore(self, sh: &mut Shell) {
-        match self.fd {
+    fn restore(mut self, sh: &mut Shell) {
+        self.restore_cwd();
+        sh.curdir = self.curdir.take();
+    }
+
+    fn restore_cwd(&mut self) {
+        match self.fd.take() {
             Some(fd) => {
                 let _ = sys::fchdir(fd);
                 sys::close(fd);
@@ -1828,7 +1888,14 @@ impl Cwd {
                 }
             }
         }
-        sh.curdir = self.curdir;
+    }
+}
+
+impl Drop for Cwd {
+    fn drop(&mut self) {
+        if self.fd.is_some() {
+            self.restore_cwd();
+        }
     }
 }
 
@@ -1904,5 +1971,20 @@ mod tests {
         m.insert("candidates".into(), vec![Dynamic::from("ab")].into());
         let (n, c) = candidates(m.into(), b"ab").unwrap().unwrap();
         assert_eq!((n, c.len()), (1, 1));
+    }
+
+    #[test]
+    fn deadline_stops_blocking_capture() {
+        let mut sh = Shell::new();
+        sh.set_var(b"PATH", b"/usr/bin:/bin".to_vec()).unwrap();
+        let start = Instant::now();
+        let _guard = DeadlineGuard::push(Duration::from_millis(120));
+        let res = super::super::capture_argv(
+            &mut sh,
+            &[b"sleep".to_vec(), b"30".to_vec()],
+            super::super::Stderr::Discard,
+        );
+        assert_eq!(res, Err(TIMEOUT));
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }
