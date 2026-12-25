@@ -451,6 +451,7 @@ Extensions reach the shell through the `sh` module:
 | `sh::builtin(name, fn)` | Register a command, called with its words (the name first); see [Commands written in Rhai](#commands-written-in-rhai-shbuiltin) |
 | `sh::read_line()` | A line of standard input without its newline, or `()` at the end |
 | `sh::getvar(name)` | The variable's value (`$name`: an array's first element), or `()` if it is unset |
+| `sh::env_or(name, fallback)` | The variable's value if it is set and non-empty, or `fallback` otherwise (as `${name:-fallback}`) |
 | `sh::getarray(name)` | The variable's elements (`"${name[@]}"`) as an array of strings: a string is one element, and an associative array gives its values. `()` if it is unset |
 | `sh::getmap(name)` | An associative array as a map, or `()` if the variable is unset or isn't one |
 | `sh::setvar(name, value)` | Set a shell variable to a string, to an array of strings (as `name=(...)`) or to a map of strings (an associative array). Throws an error if it is readonly |
@@ -475,6 +476,13 @@ Extensions reach the shell through the `sh` module:
 | `sh::expand_prompt(text)` | `text` with its `%` sequences expanded, as in prompts and `print -P` (whether or not `prompt.percent` is on): `sh::write(1, "\x1b]0;" + sh::expand_prompt("%n@%m: %~") + "\x07")` sets the terminal's title |
 
 Rhai's `print(text)` and `debug(text)` write a line to standard output and standard error.
+
+In addition to Rhai's built-in string methods, luish registers two string helpers on every engine:
+
+| Method | Description |
+|---|---|
+| `s.last_index_of(substr)` | Character index of the last occurrence of `substr` (a string or character) in `s`, matching `index_of` and `sub_string`, or `-1` if not found |
+| `s.utf8_len()` | Length of `s` in UTF-8 bytes (without allocating a `Blob`, unlike `s.to_blob().len()`) |
 
 ## The `fs` module
 

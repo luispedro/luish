@@ -1063,6 +1063,12 @@ fn sh_module() -> Module {
     m.set_native_fn("getvar", |name: &str| {
         with_shell(|sh| Ok(sh.get_var(&to_bytes(name)).map_or(Dynamic::UNIT, |v| to_str(&v).into())))
     });
+    m.set_native_fn("env_or", |name: &str, fallback: Dynamic| {
+        with_shell(|sh| match sh.get_var(&to_bytes(name)) {
+            Some(v) if !v.is_empty() => Ok(to_str(&v).into()),
+            _ => Ok(fallback),
+        })
+    });
     m.set_native_fn("setvar", |name: &str, value: &str| {
         check_name(name)?;
         let value = to_shell(value)?;
@@ -1222,6 +1228,13 @@ fn new_engine() -> Engine {
     engine.register_static_module("fs", super::fs::module().into());
     engine.register_static_module("json", super::json::module().into());
     engine.register_static_module("vcs", super::vcs::module().into());
+    engine.register_fn("last_index_of", |s: &str, pat: &str| -> i64 {
+        s.rfind(pat).map_or(-1, |i| s[..i].chars().count() as i64)
+    });
+    engine.register_fn("last_index_of", |s: &str, ch: char| -> i64 {
+        s.rfind(ch).map_or(-1, |i| s[..i].chars().count() as i64)
+    });
+    engine.register_fn("utf8_len", |s: &str| -> i64 { s.len() as i64 });
     engine.set_module_resolver(Resolver);
     // `eval` compiles and runs a string, which would bypass the source and
     // id that `import` resolves relative to.

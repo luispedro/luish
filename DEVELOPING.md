@@ -1522,6 +1522,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   per match). Test: `tests/plugins/glob.sh`.
 - **`sh::expand_prompt`** is `prompt::expand`, as `print -P` uses it: `%` sequences only, whatever
   `prompt.percent` is (parameters are the extension's to expand). Test: `tests/plugins/expand_prompt.sh`.
+- **`sh::env_or(name, fallback)`** returns `$name` when set and non-empty, or `fallback` (any `Dynamic`, including
+  `()`) otherwise, avoiding the empty-exported-variable pitfall of `sh::getvar(name) ?? fallback`. Two string methods
+  are also registered on the engine: **`s.last_index_of(substr)`** (string or char overload, returning the character
+  index of the last match or `-1`, matching Rhai's `index_of`/`sub_string`) and **`s.utf8_len()`** (UTF-8 byte length
+  in O(1) without allocating a `Blob`). Test: `tests/plugins/stdlib_helpers.sh`.
 - **`fs::realpath`** is `realpath(3)` (Rust's `canonicalize`): physical, so `..` after a symbolic link is the target's
   parent (unlike `cd`'s logical paths and `fs::find_up`), and relative to the process's directory, which `cd` keeps
   as the shell's. A path that doesn't exist gives `()`. **`fs::mktemp`** uses `sys::mkstemp` (`mkostemp` with
