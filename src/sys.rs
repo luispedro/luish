@@ -288,6 +288,40 @@ pub fn fd_is_users(fd: i32) -> bool {
     flags >= 0 && flags & libc::FD_CLOEXEC == 0
 }
 
+/// Closes every open file descriptor `>= min_fd`. Async-signal-safe (no heap
+/// allocation) so it can be called between `fork` and `execve`.
+#[cfg(feature = "plugins")]
+pub fn close_fds_from(min_fd: i32) {
+    let min_fd = min_fd.max(0);
+    // Use raw `SYS_close_range` (Linux 5.9+) so binaries linked against older
+    // glibc (2.17) don't require the glibc 2.34 wrapper; fall back on ENOSYS
+    // or EPERM (seccomp).
+    // SAFETY: plain close_range syscall on our own fd table.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            min_fd as libc::c_uint,
+            libc::c_uint::MAX,
+            0 as libc::c_uint,
+        )
+    };
+    if r == 0 {
+        return;
+    }
+    // SAFETY: plain getrlimit + close loop.
+    unsafe {
+        let mut lim: libc::rlimit = std::mem::zeroed();
+        let max_fd = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_cur != libc::RLIM_INFINITY {
+            lim.rlim_cur.min(4096) as i32
+        } else {
+            1024
+        };
+        for fd in min_fd..max_fd {
+            libc::close(fd);
+        }
+    }
+}
+
 /// A close-on-exec pipe: (read end, write end).
 pub fn pipe() -> Result<(i32, i32), i32> {
     let mut fds = [0; 2];
@@ -882,5 +916,34 @@ pub fn format_time(t: i64, fmt: &[u8], locale: &[u8]) -> Vec<u8> {
             }
             buf.resize(buf.len() * 2, 0);
         }
+    }
+}
+
+#[cfg(all(test, feature = "plugins"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_fds_from_closes_extra_fds() {
+        let (r, w) = pipe().unwrap();
+        let pid = fork().unwrap();
+        if pid == 0 {
+            close_fds_from(3);
+            // SAFETY: checking fd validity in forked child before _exit.
+            let r_open = unsafe { libc::fcntl(r, libc::F_GETFD) } >= 0;
+            let w_open = unsafe { libc::fcntl(w, libc::F_GETFD) } >= 0;
+            let code = if !r_open && !w_open { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        close(r);
+        close(w);
+        let ws = loop {
+            match waitpid(pid, 0) {
+                Ok(Some((_, ws))) => break ws,
+                Err(libc::EINTR) => continue,
+                other => panic!("unexpected waitpid: {other:?}"),
+            }
+        };
+        assert_eq!(ws, WaitStatus::Exited(0));
     }
 }

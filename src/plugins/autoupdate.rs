@@ -144,6 +144,7 @@ fn spawn_fetch(sh: &Shell, freq: u64) -> bool {
                     let _ = sys::dup_to_stdio(null, null);
                 }
             }
+            sys::close_fds_from(3);
             sys::execve(&exe, &argv, &env);
         }
         // SAFETY: leaving the child without running the shell's exit code.
