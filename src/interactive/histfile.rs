@@ -25,6 +25,9 @@ use crate::sys;
 /// zsh's `Meta` byte.
 const META: u8 = 0x83;
 
+/// Maximum history file (or incremental delta) size read into memory (64 MiB).
+const MAX_HISTFILE_BYTES: u64 = 64 << 20;
+
 pub struct Record {
     pub text: String,
     pub time: i64,
@@ -231,13 +234,20 @@ impl FileState {
     /// was last before; if that entry is gone, none.
     pub fn new_records(&mut self, file: &File) -> Vec<Record> {
         let Ok(m) = file.metadata() else { return Vec::new() };
+        if !m.is_file() {
+            return Vec::new();
+        }
         let id = (m.dev(), m.ino());
         let size = m.len();
         let last = self.last.len() as u64;
         if id == self.id && size == self.offset {
             return Vec::new();
         }
-        if id == self.id && size > self.offset && self.offset >= last {
+        if id == self.id
+            && size > self.offset
+            && self.offset >= last
+            && size.saturating_sub(self.offset).saturating_add(last) <= MAX_HISTFILE_BYTES
+        {
             let mut data = vec![0; (size - self.offset + last) as usize];
             if file.read_exact_at(&mut data, self.offset - last).is_ok() && data.starts_with(&self.last) {
                 let records = parse(&data[last as usize..], self.offset == 0, true);
@@ -324,9 +334,18 @@ impl Locked {
 
     /// Appends whole entries.
     pub fn append(&mut self, st: &mut FileState, data: &[u8], count: usize) -> bool {
-        let Ok(size) = self.file.metadata().map(|m| m.len()) else {
+        let Ok(mut size) = self.file.metadata().map(|m| m.len()) else {
             return false;
         };
+        if size > 0 {
+            let mut tail = [0u8; 1];
+            if self.file.read_exact_at(&mut tail, size - 1).is_ok() && tail[0] != b'\n' {
+                if self.file.write_all(b"\n").is_err() {
+                    return false;
+                }
+                size += 1;
+            }
+        }
         if self.file.write_all(data).is_err() {
             return false;
         }
@@ -339,8 +358,12 @@ impl Locked {
 
     /// Replaces the file with its last `limit` entries (without older
     /// duplicates with `no_dups`), written to a temporary file that is
-    /// renamed over it.
+    /// renamed over it (following symlinks so symlinked history files stay
+    /// linked).
     pub fn trim(self, st: &mut FileState, limit: usize, no_dups: bool) {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::io::FromRawFd;
+
         let Some(data) = read_all(&self.file) else { return };
         let records = parse(&data, true, true);
         let mut keep: Vec<&Record> = Vec::new();
@@ -357,18 +380,22 @@ impl Locked {
         for r in keep.iter().rev() {
             format(&r.text, r.time, r.elapsed, &mut out);
         }
-        let mut prefix = st.path.clone();
+        let target = std::fs::canonicalize(to_path(&st.path))
+            .map(|p| p.as_os_str().as_bytes().to_vec())
+            .unwrap_or_else(|_| st.path.clone());
+        let mut prefix = target.clone();
         prefix.push(b'.');
         let Ok((fd, tmp)) = sys::mkstemp(&prefix) else { return };
-        let written = sys::write_all(fd, &out);
-        sys::close(fd);
-        if !written || std::fs::rename(to_path(&tmp), to_path(&st.path)).is_err() {
+        // SAFETY: `fd` is a freshly opened owned descriptor from `mkstemp`.
+        let mut tmp_file = unsafe { File::from_raw_fd(fd) };
+        let written = tmp_file.write_all(&out).is_ok();
+        let meta_file = written.then_some(tmp_file);
+        if meta_file.is_none() || std::fs::rename(to_path(&tmp), to_path(&target)).is_err() {
             sys::unlink(&tmp);
             return;
         }
-        let file = File::open(to_path(&st.path)).ok();
         let records = parse(&out, false, true);
-        *st = FileState::read(&st.path.clone(), file.as_ref(), &out, &records);
+        *st = FileState::read(&st.path.clone(), meta_file.as_ref(), &out, &records);
         // The lock is released when `self` is dropped, after the rename.
     }
 }
@@ -376,7 +403,7 @@ impl Locked {
 /// The contents of a regular history file (capped at 64 MiB).
 pub fn read_all(file: &File) -> Option<Vec<u8>> {
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > 64 << 20 {
+    if !meta.is_file() || meta.len() > MAX_HISTFILE_BYTES {
         return None;
     }
     let mut data = vec![0; meta.len() as usize];
@@ -428,5 +455,31 @@ mod tests {
         assert_eq!(texts(&parse(b"a\nb", true, true)), ["a"]);
         assert_eq!(texts(&parse(b"a\nb\\\n", true, true)), ["a"]);
         assert_eq!(texts(&parse(b"a\nb", true, false)), ["a", "b"]);
+    }
+
+    #[test]
+    fn append_newline_and_trim_preserves_symlink() {
+        let dir = std::env::temp_dir().join(format!("luish-histfile-test-{}", sys::getpid()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real-history");
+        let link = dir.join("history");
+        std::fs::write(&real, b"first-unterminated").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let link_bytes = link.as_os_str().as_encoded_bytes();
+        let mut st = FileState::new(link_bytes);
+        let mut locked = Locked::open(link_bytes).unwrap();
+        let mut entry = Vec::new();
+        format("second", 100, 0, &mut entry);
+        assert!(locked.append(&mut st, &entry, 1));
+        locked.trim(&mut st, 1, false);
+
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        let data = std::fs::read(&real).unwrap();
+        let recs = parse(&data, true, false);
+        assert_eq!(texts(&recs), ["second"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
