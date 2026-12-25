@@ -307,6 +307,7 @@ impl Shell {
             let opts = glob::GlobOpts {
                 globstar: self.opt(Opt::Globstar),
                 dots: self.opt(Opt::GlobDots),
+                deadline: None,
             };
             let matches = glob::glob(&field, opts);
             if matches.is_empty() {
@@ -359,6 +360,7 @@ impl Shell {
         let opts = glob::GlobOpts {
             globstar: self.opt(Opt::Globstar),
             dots: qual.dots || self.opt(Opt::GlobDots),
+            deadline: None,
         };
         match qual.apply(glob::glob(&field[..open], opts)) {
             Some(matches) => {

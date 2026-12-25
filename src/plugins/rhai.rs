@@ -124,15 +124,15 @@ thread_local! {
 /// The values with which luish stops a script (`ErrorTerminated`), which
 /// are not errors to report: the shell is exiting, or SIGINT arrived.
 const EXITING: &str = "luish:exit";
-const INTERRUPTED: &str = "luish:interrupt";
+pub(super) const INTERRUPTED: &str = "luish:interrupt";
 pub(super) const TIMEOUT: &str = "luish:timeout";
 
 pub(super) fn deadline() -> Option<Instant> {
     DEADLINE.get()
 }
 
-pub(super) fn timeout_err<T>() -> RhaiResult<T> {
-    Err(stop(TIMEOUT))
+pub(super) fn stop_err<T>(why: &str) -> RhaiResult<T> {
+    Err(stop(why))
 }
 
 struct DeadlineGuard(Option<Instant>);
@@ -490,7 +490,7 @@ fn register(f: FnPtr, add: impl FnOnce(&Host, Callback)) -> RhaiResult<()> {
 fn capture_sh(sh: &mut Shell, script: &[u8]) -> RhaiResult<rhai::Map> {
     match super::capture(sh, script) {
         Ok((status, out)) => Ok(captured(status, out, None)),
-        Err(TIMEOUT) => timeout_err(),
+        Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
         Err(e) => error(format!("capture_sh: {e}")),
     }
 }
@@ -533,7 +533,7 @@ fn capture(argv: rhai::Array, stderr: &str) -> RhaiResult<rhai::Map> {
     let (words, mode) = capture_args("capture", argv, stderr)?;
     with_shell(|sh| match super::capture_argv(sh, &words, mode) {
         Ok((status, out, err)) => Ok(captured(status, out, (mode == super::Stderr::Return).then_some(err))),
-        Err(TIMEOUT) => timeout_err(),
+        Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
         Err(e) => error(format!("capture: {e}")),
     })
 }
@@ -554,7 +554,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai:
         if ttl == 0 {
             return match super::capture_argv(sh, &words, mode) {
                 Ok((status, out, err)) => Ok(result(status, out, err)),
-                Err(TIMEOUT) => timeout_err(),
+                Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
                 Err(e) => error(format!("capture_cached: {e}")),
             };
         }
@@ -576,7 +576,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai:
                     .insert(key, ttl as u64, status, out, err, Instant::now());
                 Ok(r)
             }
-            Err(TIMEOUT) => timeout_err(),
+            Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
             Err(e) => error(format!("capture_cached: {e}")),
         }
     })
@@ -655,6 +655,23 @@ fn read_line() -> RhaiResult<Dynamic> {
     let mut line = Vec::new();
     let mut buf = [0u8; 1];
     loop {
+        if signals::is_pending(libc::SIGINT) {
+            return Err(stop(INTERRUPTED));
+        }
+        if let Some(d) = DEADLINE.get() {
+            let mut p = libc::pollfd {
+                fd: 0,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            match sys::poll_until(std::slice::from_mut(&mut p), Some(d)) {
+                Ok(true) => {}
+                Ok(false) => return stop_err(TIMEOUT),
+                Err(libc::EINTR) if signals::is_pending(libc::SIGINT) => return Err(stop(INTERRUPTED)),
+                Err(_) if line.is_empty() => return Ok(Dynamic::UNIT),
+                Err(_) => break,
+            }
+        }
         match sys::read(0, &mut buf, true) {
             Ok(1) if buf[0] == b'\n' => break,
             Ok(1) => line.push(buf[0]),
@@ -804,7 +821,15 @@ fn candidates(r: Dynamic, word: &[u8]) -> RhaiResult<Option<(usize, Vec<Candidat
 /// `sh::glob(pattern, dir)`: the paths that `pattern` matches in `dir`,
 /// relative to it (`expand::glob::glob_in`).
 fn glob(pattern: &str, dir: &str) -> RhaiResult<rhai::Array> {
-    match crate::expand::glob::glob_in(&to_shell(dir)?, &to_shell(pattern)?) {
+    let d = DEADLINE.get();
+    let res = crate::expand::glob::glob_in(&to_shell(dir)?, &to_shell(pattern)?, d);
+    if signals::is_pending(libc::SIGINT) {
+        return Err(stop(INTERRUPTED));
+    }
+    if d.is_some_and(|t| Instant::now() >= t) {
+        return stop_err(TIMEOUT);
+    }
+    match res {
         Ok(paths) => Ok(paths.iter().map(|p| Dynamic::from(to_str(p))).collect()),
         Err(msg) => error(format!("glob: {pattern}: bad glob qualifier: {msg}")),
     }
@@ -1825,7 +1850,8 @@ fn files(word: &[u8]) -> Completion {
         pattern.push(c);
     }
     pattern.extend_from_slice(if rest.starts_with(b".") { b"*(D-M)" } else { b"*(-M)" });
-    let names = crate::expand::glob::glob_in(if dir.is_empty() { b"." } else { dir }, &pattern).unwrap_or_default();
+    let names = crate::expand::glob::glob_in(if dir.is_empty() { b"." } else { dir }, &pattern, DEADLINE.get())
+        .unwrap_or_default();
     let candidates = names
         .iter()
         .map(|n| {

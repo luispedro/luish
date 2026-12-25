@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: enforce hook/completer deadlines and SIGINT in sh::read_line, sh::glob, and capture pipes
     * Plugins: close inherited file descriptors (>= 3) in the detached auto-update grandchild
     * SSH mode: preserve non-reply frames and disconnects during remote Tab/lookup, and restore terminal modes on SIGTERM/SIGHUP
     * Process substitutions & jobs: close inherited process-substitution pipe fds in background jobs and nested substitutions, and preserve exit statuses of non-job children reaped by waitpid(-1)

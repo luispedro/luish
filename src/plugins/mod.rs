@@ -1090,10 +1090,10 @@ fn capture(sh: &mut Shell, script: &[u8]) -> Result<(i32, Vec<u8>), &'static str
         sh.child_exit(res);
     }
     sys::close(w);
-    let (mut read, timed_out) = read_pipes_until(&[r], rhai::deadline());
-    if timed_out {
+    let (mut read, stop) = read_pipes_until(&[r], rhai::deadline());
+    if let Some(reason) = stop {
         terminate_child(sh, pid);
-        return Err(rhai::TIMEOUT);
+        return Err(reason);
     }
     let out = read.swap_remove(0);
     Ok((sh.wait_for(pid), out))
@@ -1192,10 +1192,10 @@ fn capture_argv_env(
         sys::close(ew);
         fds.push(er);
     }
-    let (mut read, timed_out) = read_pipes_until(&fds, rhai::deadline());
-    if timed_out {
+    let (mut read, stop) = read_pipes_until(&fds, rhai::deadline());
+    if let Some(reason) = stop {
         terminate_child(sh, pid);
-        return Err(rhai::TIMEOUT);
+        return Err(reason);
     }
     let err = if read.len() > 1 {
         read.pop().unwrap_or_default()
@@ -1207,7 +1207,7 @@ fn capture_argv_env(
 }
 
 #[cfg(feature = "plugins")]
-/// Terminates and reaps a timed-out helper child process.
+/// Terminates and reaps a timed-out or interrupted helper child process.
 pub(super) fn terminate_child(sh: &mut Shell, pid: i32) {
     use crate::sys;
     let _ = sys::kill(pid, libc::SIGTERM);
@@ -1225,13 +1225,16 @@ pub(super) fn terminate_child(sh: &mut Shell, pid: i32) {
 #[cfg(feature = "plugins")]
 /// Reads the pipes `fds` to their ends, together, so that a writer that
 /// fills one while another is being read doesn't block, and closes them.
-/// Stops early and returns `timed_out = true` if `deadline` expires.
-pub(super) fn read_pipes_until(fds: &[i32], deadline: Option<std::time::Instant>) -> (Vec<Vec<u8>>, bool) {
+/// Returns `Some(reason)` if stopped early by `deadline` or `SIGINT`.
+pub(super) fn read_pipes_until(
+    fds: &[i32],
+    deadline: Option<std::time::Instant>,
+) -> (Vec<Vec<u8>>, Option<&'static str>) {
     use crate::sys;
     let mut data = vec![Vec::new(); fds.len()];
     let mut open: Vec<usize> = (0..fds.len()).collect();
     let mut buf = [0u8; 4096];
-    let mut timed_out = false;
+    let mut stop = None;
     while !open.is_empty() {
         let mut polled: Vec<_> = open
             .iter()
@@ -1244,7 +1247,11 @@ pub(super) fn read_pipes_until(fds: &[i32], deadline: Option<std::time::Instant>
         match sys::poll_until(&mut polled, deadline) {
             Ok(true) => {}
             Ok(false) => {
-                timed_out = true;
+                stop = Some(rhai::TIMEOUT);
+                break;
+            }
+            Err(libc::EINTR) if crate::signals::is_pending(libc::SIGINT) => {
+                stop = Some(rhai::INTERRUPTED);
                 break;
             }
             Err(_) => break,
@@ -1265,7 +1272,7 @@ pub(super) fn read_pipes_until(fds: &[i32], deadline: Option<std::time::Instant>
     for &fd in fds {
         sys::close(fd);
     }
-    (data, timed_out)
+    (data, stop)
 }
 
 /// For `plugin list-available`: the plugins in the plugin directory and

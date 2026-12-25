@@ -12,6 +12,9 @@ pub struct GlobOpts {
     /// Patterns match names with a leading `.` (except `.` and `..`), and
     /// `**/` enters hidden directories (the `D` glob qualifier).
     pub dots: bool,
+    /// Optional time limit (used by plugin `sh::glob` under a hook/completer
+    /// deadline).
+    pub deadline: Option<std::time::Instant>,
 }
 
 /// Expands a pattern into matching paths, sorted in byte order. Returns an
@@ -46,7 +49,7 @@ pub fn glob(pat: &[XChar], opts: GlobOpts) -> Vec<Vec<u8>> {
 /// directory once, and match each name against all of them; their
 /// qualifiers look up only the files whose `d_type` isn't enough.
 #[cfg(feature = "plugins")]
-pub fn glob_in(dir: &[u8], pattern: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+pub fn glob_in(dir: &[u8], pattern: &[u8], deadline: Option<std::time::Instant>) -> Result<Vec<Vec<u8>>, String> {
     use super::qual::Qualifiers;
     use crate::ast::{Parts, Word, WordPart};
 
@@ -113,9 +116,13 @@ pub fn glob_in(dir: &[u8], pattern: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         let opts = GlobOpts {
             globstar: true,
             dots: qual.dots,
+            deadline,
         };
         let mut paths = Vec::new();
         for p in &patterns {
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) || crate::signals::is_pending(libc::SIGINT) {
+                break;
+            }
             paths.extend(glob(&[&quoted_prefix[..], p].concat(), opts));
         }
         paths.retain(|p| !dot_entry(p.rsplit(|&c| c == b'/').next().unwrap_or(p)));
@@ -169,8 +176,14 @@ struct Globber {
 }
 
 impl Globber {
+    fn stopped(&self) -> bool {
+        !crate::stack::ok()
+            || crate::signals::is_pending(libc::SIGINT)
+            || self.opts.deadline.is_some_and(|d| std::time::Instant::now() >= d)
+    }
+
     fn expand(&mut self, prefix: Vec<u8>, comps: &[&[XChar]], matched: bool) {
-        if !crate::stack::ok() || crate::signals::is_pending(libc::SIGINT) {
+        if self.stopped() {
             return;
         }
         let Some((comp, mut rest)) = comps.split_first() else {
@@ -207,6 +220,9 @@ impl Globber {
         let pattern = Pattern::new(comp);
         let dot_ok = pattern.starts_with_dot();
         for name in names {
+            if self.stopped() {
+                return;
+            }
             if name[0] == b'.' && !dot_ok && !(self.opts.dots && name != b"." && name != b"..") {
                 continue;
             }
@@ -225,7 +241,7 @@ impl Globber {
     /// matches `rest` in each of them. `seen` holds the device and inode of
     /// the directories followed to get here, to stop at symbolic link loops.
     fn descend(&mut self, prefix: Vec<u8>, rest: &[&[XChar]], follow: bool, seen: &mut Vec<(u64, u64)>) {
-        if !crate::stack::ok() || crate::signals::is_pending(libc::SIGINT) {
+        if self.stopped() {
             return;
         }
         let Some(mut entries) = sys::read_dir_typed(&prefix) else {
@@ -233,6 +249,9 @@ impl Globber {
         };
         entries.sort();
         for (name, kind) in entries {
+            if self.stopped() {
+                return;
+            }
             if name == b"." || name == b".." || (name[0] == b'.' && !self.opts.dots) {
                 continue;
             }

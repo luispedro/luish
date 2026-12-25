@@ -358,6 +358,9 @@ pub fn poll_until(fds: &mut [libc::pollfd], deadline: Option<std::time::Instant>
         if e != libc::EINTR {
             return Err(e);
         }
+        if crate::signals::is_pending(libc::SIGINT) {
+            return Err(libc::EINTR);
+        }
         if let Some(d) = deadline
             && std::time::Instant::now() >= d
         {
