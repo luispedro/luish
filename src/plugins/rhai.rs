@@ -86,6 +86,10 @@ const MAX_DELEGATIONS: usize = 4;
 /// use (in KiB) before luish warns.
 const MEMORY_WARNING: u64 = 256 << 10;
 
+/// How much a call into extension code may raise the shell's peak memory
+/// use (in KiB) before luish aborts it to prevent OOMing the shell.
+const MEMORY_LIMIT: u64 = 512 << 10;
+
 pub struct Host {
     /// Created when the first Rhai code is loaded.
     engine: OnceCell<Engine>,
@@ -119,6 +123,8 @@ thread_local! {
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
     /// When extension code that the user is waiting for must stop.
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Peak RSS limit (in KiB) for the outermost extension call.
+    static RSS_LIMIT: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// The values with which luish stops a script (`ErrorTerminated`), which
@@ -126,6 +132,7 @@ thread_local! {
 const EXITING: &str = "luish:exit";
 pub(super) const INTERRUPTED: &str = "luish:interrupt";
 pub(super) const TIMEOUT: &str = "luish:timeout";
+const MEMORY_EXCEEDED: &str = "luish:memory";
 
 pub(super) fn deadline() -> Option<Instant> {
     DEADLINE.get()
@@ -183,12 +190,14 @@ pub(super) fn error<T>(msg: impl Into<String>) -> RhaiResult<T> {
 struct EnterGuard {
     prev_sh: *mut Shell,
     prev_id: u32,
+    prev_rss_limit: Option<u64>,
 }
 
 impl Drop for EnterGuard {
     fn drop(&mut self) {
         SHELL.set(self.prev_sh);
         CURRENT.set(self.prev_id);
+        RSS_LIMIT.set(self.prev_rss_limit);
     }
 }
 
@@ -206,6 +215,7 @@ pub(super) fn reset_child() {
     SHELL.set(std::ptr::null_mut());
     CURRENT.set(0);
     DEADLINE.set(None);
+    RSS_LIMIT.set(None);
     IMPORTING.with(|s| s.borrow_mut().clear());
 }
 
@@ -214,10 +224,18 @@ pub(super) fn reset_child() {
 fn enter<R>(sh: &mut Shell, id: u32, f: impl FnOnce() -> R) -> Result<R, Flow> {
     let prev_sh = SHELL.replace(sh as *mut Shell);
     let prev_id = CURRENT.replace(id);
-    let guard = EnterGuard { prev_sh, prev_id };
     // Only the outermost call is measured, so that a nested one (through
     // `sh::run`) isn't reported twice.
     let rss = prev_sh.is_null().then(sys::max_rss);
+    let prev_rss_limit = match rss {
+        Some(before) => RSS_LIMIT.replace(Some(before.saturating_add(MEMORY_LIMIT))),
+        None => RSS_LIMIT.get(),
+    };
+    let guard = EnterGuard {
+        prev_sh,
+        prev_id,
+        prev_rss_limit,
+    };
     let r = f();
     drop(guard);
     if let Some(before) = rss {
@@ -1111,6 +1129,8 @@ fn new_engine() -> Engine {
             Some(INTERRUPTED.into())
         } else if ops % 1024 == 0 && DEADLINE.get().is_some_and(|d| Instant::now() >= d) {
             Some(TIMEOUT.into())
+        } else if (ops == 64 || ops % 256 == 0) && RSS_LIMIT.get().is_some_and(|lim| sys::max_rss() > lim) {
+            Some(MEMORY_EXCEEDED.into())
         } else {
             None
         }
@@ -1204,6 +1224,10 @@ impl Host {
             Some(EXITING) => 1,
             Some(TIMEOUT) => {
                 sh.error(format!("{}: took too long", String::from_utf8_lossy(path)));
+                1
+            }
+            Some(MEMORY_EXCEEDED) => {
+                sh.error(format!("{}: used too much memory", String::from_utf8_lossy(path)));
                 1
             }
             _ => {
@@ -2012,5 +2036,16 @@ mod tests {
         );
         assert_eq!(res, Err(TIMEOUT));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn rss_limit_stops_rhai_loop() {
+        let engine = new_engine();
+        let prev = RSS_LIMIT.replace(Some(0));
+        let err = engine
+            .eval::<()>("let n = 0; for i in 0..1000 { n += i; }")
+            .unwrap_err();
+        RSS_LIMIT.set(prev);
+        assert_eq!(stopped(&err).as_deref(), Some(MEMORY_EXCEEDED));
     }
 }
