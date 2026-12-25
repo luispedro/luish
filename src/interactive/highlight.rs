@@ -1736,9 +1736,14 @@ impl Highlighter for ShellHelper {
     }
 }
 
+/// Maximum combined line + PS2-context size (32 KiB) that syntax highlighting
+/// runs on; larger pasted lines are returned uncoloured so editing stays
+/// responsive on every keystroke.
+const MAX_HIGHLIGHT_LEN: usize = 32 * 1024;
+
 impl ShellHelper {
     fn colored<'l>(&self, line: &'l str, pos: usize) -> Cow<'l, str> {
-        if !self.highlight.on {
+        if !self.highlight.on || self.highlight.context.len().saturating_add(line.len()) > MAX_HIGHLIGHT_LEN {
             return Cow::Borrowed(line);
         }
         let colors = &self.highlight.colors;
@@ -2398,5 +2403,13 @@ mod tests {
             render(b"ls | mapfile", &cls, &c),
             b"ls \x1b[1m|\x1b[0m \x1b[33mmapfile\x1b[0m"
         );
+    }
+
+    #[test]
+    fn skips_huge_lines() {
+        let mut h = ShellHelper::default();
+        h.highlight.on = true;
+        let big = format!("if {}", "a".repeat(MAX_HIGHLIGHT_LEN));
+        assert!(matches!(h.colored(&big, 0), Cow::Borrowed(s) if s == big));
     }
 }
