@@ -1,0 +1,4 @@
+#V2
+echo a\\
+for i\ndo :
+: 5:0;echo b\\\nc

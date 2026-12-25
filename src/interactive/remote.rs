@@ -967,3 +967,22 @@ mod tests {
         assert!(matches!(got, Tab::Expand(0, ref s) if s == "fresh"));
     }
 }
+
+#[cfg(fuzzing)]
+pub(crate) fn fuzz_decode(data: &[u8]) {
+    let _ = typed_text(data);
+    let _ = LineReply::decode(data);
+    let _ = decode_request(&mut Dec::new(data));
+    if let Some(tab) = decode_tab(&mut Dec::new(data)) {
+        let mut e = Enc::default();
+        encode_tab(&mut e, &tab);
+        assert!(decode_tab(&mut Dec::new(&e.buf)).is_some());
+    }
+    if let Some(found) = decode_found(&mut Dec::new(data)) {
+        let mut e = Enc::default();
+        encode_found(&mut e, &found);
+        assert_eq!(decode_found(&mut Dec::new(&e.buf)), Some(found));
+    }
+    let _ = decode_changes(&mut Dec::new(data));
+    let _ = decode_list(data);
+}

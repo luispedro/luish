@@ -351,6 +351,35 @@ fn read(
     }
 }
 
+#[cfg(fuzzing)]
+pub(crate) fn fuzz(data: &[u8]) {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return;
+    };
+    let Ok(mut root) = toml_span::parse(text) else {
+        return;
+    };
+    let ValueInner::Table(root) = root.take() else {
+        return;
+    };
+    let mut sh = Shell::new();
+    let mut dirs = Dirs::default();
+    let silent = |_: &Shell, _: usize, _: &str| {};
+    for (key, value) in in_order(root) {
+        match &*key.name {
+            "plugins" => {}
+            "env" | "vars" | "path" => environment(&mut sh, &key.name, value, true, &mut dirs, &silent),
+            _ => {
+                let _ = shared_table(&mut sh, &key, value, false, &silent);
+            }
+        }
+    }
+    dirs.apply(&mut sh);
+    // Mode options must never be mutated from config.toml.
+    assert!(!sh.opt(Opt::Interactive));
+    assert!(!sh.opt(Opt::Stdin));
+}
+
 /// The entries of a table in the order of the file (`Table` sorts them).
 pub fn in_order(table: Table<'_>) -> Vec<(toml_span::value::Key<'_>, Value<'_>)> {
     let mut entries: Vec<_> = table.into_iter().collect();

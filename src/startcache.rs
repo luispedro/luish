@@ -1518,6 +1518,24 @@ fn ago(secs: i64) -> String {
     format!(" ({n} {unit}{} ago)", if n == 1 { "" } else { "s" })
 }
 
+#[cfg(fuzzing)]
+pub(crate) fn fuzz(data: &[u8]) {
+    if let Some(cache) = Cache::parse(data) {
+        for e in &cache.entries {
+            let _ = render(&e.changes);
+            let _ = decode_changes(&e.changes);
+        }
+        let serialized = cache.serialize();
+        let back = Cache::parse(&serialized).expect("serialized cache must parse back");
+        assert_eq!(back.entries.len(), cache.entries.len());
+        let merged = merge_cache(back, &cache, &[]);
+        let _ = merged.serialize();
+    } else {
+        let _ = render(data);
+        let _ = decode_changes(data);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

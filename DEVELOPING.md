@@ -2113,6 +2113,14 @@ assertions, so overflow too, and AddressSanitizer), checks what it can of the re
   `error` modifier from where `error_start` puts it, and rendering only adds SGR sequences.
 - `bang`: history expansion (`interactive/bang.rs`).
 - `prompt`: `%` sequences (`prompt.rs`).
+- `remote`: SSH mode wire framing (`remote::Reader`), `Dec`/payload decoders (`decode_request`, `decode_tab`,
+  `decode_found`, `decode_changes`, `decode_list`, `LineReply`), `Escapes`, and `--ssh` option parsing.
+- `startcache`: startup cache parsing, serialization round-trip, change rendering, and merge logic (`startcache.rs`).
+- `config`: `config.toml` parsing (all tables + immutable mode option checks), `Style::parse`, and `bindkey` helpers.
+- `complete`: interactive Tab completion scanner, candidate generator, and expansion (`interactive/complete.rs`).
+- `histfile`: zsh extended, plain, and `#V2` history file parsing, timestamped round-trip invariants, and
+  `reduce_blanks` (`interactive/histfile.rs`, `interactive/history.rs`).
+- `printf`: `printf` format engine (`builtins/printf.rs`) and glob qualifier parsing (`expand/qual.rs`).
 
 cargo-fuzz needs a nightly Rust (`rustup toolchain install nightly`, `cargo install cargo-fuzz`), which pixi
 doesn't have, so run it outside pixi: `fuzz/run.sh TARGET [SECONDS]` runs a target (until stopped, without

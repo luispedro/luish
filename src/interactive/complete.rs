@@ -1276,6 +1276,21 @@ impl ShellHelper {
         Ok((w.start, items(&cands, &t)))
     }
 
+    #[cfg(fuzzing)]
+    pub(crate) fn fuzz_tab(&self, before: &[u8], after: &[u8]) {
+        let start = match self.matches(before, after) {
+            Ok((start, _)) => start,
+            Err(start) => start,
+        };
+        assert!(start <= before.len(), "start {start} > len {}", before.len());
+        if let Ok(s) = std::str::from_utf8(before) {
+            assert!(s.is_char_boundary(start), "start {start} not char boundary");
+        }
+        if let Some((exp_start, _)) = self.expansion(before, after) {
+            assert!(exp_start <= before.len());
+        }
+    }
+
     /// What the completer of the word's command gives, if it has one, or
     /// else the default completer (`-default-`), for commands whose
     /// arguments luish doesn't know.

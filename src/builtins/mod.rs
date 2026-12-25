@@ -11,7 +11,7 @@ mod jobs;
 mod mapfile;
 pub(crate) mod misc;
 mod print;
-mod printf;
+pub(crate) mod printf;
 mod read;
 pub(crate) mod style;
 pub(crate) mod test;

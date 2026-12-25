@@ -75,3 +75,45 @@ path = "fuzz_targets/prompt.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "remote"
+path = "fuzz_targets/remote.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "startcache"
+path = "fuzz_targets/startcache.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "complete"
+path = "fuzz_targets/complete.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "histfile"
+path = "fuzz_targets/histfile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "printf"
+path = "fuzz_targets/printf.rs"
+test = false
+doc = false
+bench = false

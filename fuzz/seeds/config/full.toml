@@ -1,0 +1,35 @@
+[options]
+autosuggest = true
+interactive = false
+stdin = true
+
+[options.history]
+size = 1000
+share = true
+
+[alias]
+ll = "ls -l"
+
+[alias.global]
+G = "| grep"
+
+[alias.suffix]
+txt = "cat"
+
+[bindkey]
+Up = "up-line-or-history"
+"^X^E" = "undo"
+
+[env]
+EDITOR = "vim"
+
+[path]
+before = ["~/bin"]
+after = ["/usr/local/bin"]
+
+[colorscheme.mine]
+keyword = "bold blue"
+
+[style]
+colorscheme = { dark = "mine", light = "default-light" }
+"command.unknown" = "bold red"

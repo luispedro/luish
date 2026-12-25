@@ -1,0 +1,19 @@
+# luish startup cache 5
+b 4
+fuzz
+d 4
+/cfg
+t 1
+1
+m 2
+-i
+e 6
+PATH=/
+E 6
+config
+K 0
+
+T 1
+1
+C 0
+

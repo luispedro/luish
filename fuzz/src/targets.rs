@@ -358,3 +358,129 @@ pub fn prompt(data: &[u8]) {
     stack::init();
     SHELL.with(|sh| crate::prompt::expand(sh, data));
 }
+
+/// SSH/remote mode wire framing, `Dec`, request/tab/found/changes/list
+/// decoders, escape state machine, and `--ssh` option parsing.
+pub fn remote(data: &[u8]) {
+    stack::init();
+    // Feed in chunks to exercise partial frames and `MAX_FRAME` rejection.
+    let mut reader = crate::remote::Reader::default();
+    let mid = data.len() / 2;
+    reader.feed(&data[..mid]);
+    while let Ok(Some(frame)) = reader.next() {
+        crate::interactive::remote::fuzz_decode(&frame.data);
+    }
+    reader.feed(&data[mid..]);
+    while let Ok(Some(frame)) = reader.next() {
+        crate::interactive::remote::fuzz_decode(&frame.data);
+    }
+    // Also decode the raw bytes directly for maximum fuzzer reach into payload decoders.
+    crate::interactive::remote::fuzz_decode(data);
+    // Exercise `Escapes` state machine byte-by-byte.
+    let mut esc = crate::remote::escape::Escapes::new(Some(b'~'));
+    let mut out = Vec::new();
+    for &b in data {
+        let _ = esc.key(b, &mut out);
+    }
+    let _ = esc.line_read();
+    // Exercise `--ssh` CLI option parsing and `--rsh` word splitting.
+    crate::remote::client::fuzz_args(data);
+}
+
+/// Startup cache deserialization, serialization round-trip, change rendering,
+/// and merge logic.
+pub fn startcache(data: &[u8]) {
+    stack::init();
+    crate::startcache::fuzz(data);
+}
+
+/// `config.toml` parsing (all tables + immutable mode option guard),
+/// style specs, and `bindkey` sequences.
+pub fn config(data: &[u8]) {
+    stack::init();
+    crate::config::fuzz(data);
+    if let Ok(s) = std::str::from_utf8(data) {
+        let words: Vec<&str> = s.split_whitespace().collect();
+        let _ = crate::style::Style::parse(&words);
+        if let Some((k, rest)) = words.split_first() {
+            let _ = crate::style::parse_terminal(k, rest);
+        }
+    }
+    let _ = crate::interactive::keys::restore_command(data);
+}
+
+/// Interactive Tab completion scanner, candidate generator, and expansion
+/// on arbitrary lines with aliases (including recursive and unclosed-subst
+/// aliases), functions, variables, and built-ins.
+pub fn complete(data: &[u8]) {
+    stack::init();
+    thread_local! {
+        static HELPER: crate::interactive::complete::ShellHelper = {
+            let mut h = crate::interactive::complete::ShellHelper::default();
+            h.names.aliases = aliases();
+            h.names.functions = vec![b"myfunc".to_vec(), b"f".to_vec()];
+            h.names.vars = [
+                (b"HOME".to_vec(), highlight::VarKind::Exported),
+                (b"PATH".to_vec(), highlight::VarKind::Exported),
+                (b"ARR".to_vec(), highlight::VarKind::Array),
+            ]
+            .into_iter()
+            .collect();
+            h.names.commands = Some(Rc::new(vec![b"ls".to_vec(), b"git".to_vec(), b"echo".to_vec()]));
+            h.names.home = None;
+            h.expand = Some(|w| Some(vec![w.to_vec()]));
+            h
+        };
+    }
+    HELPER.with(|h| {
+        h.fuzz_tab(data, b"");
+        if let Some((&split, rest)) = data.split_first() {
+            let at = (split as usize).min(rest.len());
+            h.fuzz_tab(&rest[..at], &rest[at..]);
+        }
+    });
+}
+
+/// History file parser (zsh extended, plain, and `#V2` formats), format
+/// round-trip invariants, and `reduce_blanks`.
+pub fn histfile(data: &[u8]) {
+    for whole in [false, true] {
+        for complete_only in [false, true] {
+            let records = crate::interactive::histfile::parse(data, whole, complete_only);
+            let mut prev_end = 0;
+            let mut raw_out = Vec::new();
+            let mut ts_out = Vec::new();
+            for r in &records {
+                assert!(r.end <= data.len(), "end {} > len {}", r.end, data.len());
+                assert!(r.end >= prev_end, "non-monotonic end {} < {prev_end}", r.end);
+                prev_end = r.end;
+                crate::interactive::histfile::format(&r.text, r.time, r.elapsed, &mut raw_out);
+                crate::interactive::histfile::format(&r.text, r.time.max(1), r.elapsed.max(0), &mut ts_out);
+            }
+            let _ = crate::interactive::histfile::parse(&raw_out, true, false);
+            let back = crate::interactive::histfile::parse(&ts_out, true, false);
+            assert_eq!(back.len(), records.len());
+            for (orig, got) in records.iter().zip(&back) {
+                if orig.text.ends_with('\\') {
+                    assert_eq!(got.text, format!("{} ", orig.text));
+                } else {
+                    assert_eq!(got.text, orig.text);
+                }
+            }
+        }
+    }
+    let _ = crate::interactive::history::reduce_blanks(&String::from_utf8_lossy(data));
+}
+
+/// `printf` format engine (NUL-separated format string and arguments) and
+/// glob qualifier parsing (`expand::qual`).
+pub fn printf(data: &[u8]) {
+    stack::init();
+    let mut parts = data.split(|&b| b == 0);
+    let fmt = parts.next().unwrap_or_default();
+    let args: Vec<Vec<u8>> = parts.take(16).map(|a| a.to_vec()).collect();
+    SHELL.with(|sh| {
+        let _ = crate::builtins::printf::format(sh, fmt, &args);
+    });
+    let _ = crate::expand::qual::Qualifiers::parse(data);
+}

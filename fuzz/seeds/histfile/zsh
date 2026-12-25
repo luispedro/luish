@@ -1,0 +1,6 @@
+: 1790410075:3;cargo build
+ls
+: 1790423251:0;for i in 1\
+do :\
+done
+: 12:0;echo hi

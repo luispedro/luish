@@ -1,10 +1,10 @@
 //! Interactive mode: prompts, the line editor, history, and startup files.
 
 pub(crate) mod bang;
-mod complete;
+pub(crate) mod complete;
 pub mod firstrun;
 pub(crate) mod highlight;
-mod histfile;
+pub(crate) mod histfile;
 pub mod history;
 mod integration;
 pub mod jobmenu;

@@ -883,6 +883,13 @@ impl Client {
     }
 }
 
+#[cfg(fuzzing)]
+pub(crate) fn fuzz_args(data: &[u8]) {
+    let _ = split_words(data);
+    let args: Vec<Vec<u8>> = data.split(|&b| b == 0).map(|s| s.to_vec()).collect();
+    let _ = Ssh::parse(&args);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
