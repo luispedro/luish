@@ -513,21 +513,99 @@ fn capture_sh(sh: &mut Shell, script: &[u8]) -> RhaiResult<rhai::Map> {
     }
 }
 
-/// The arguments of `sh::capture` and `sh::capture_cached`: the program
-/// and its arguments, and where its standard error goes.
-fn capture_args(name: &str, argv: rhai::Array, stderr: &str) -> RhaiResult<(Vec<Vec<u8>>, super::Stderr)> {
-    use super::Stderr;
-    let mode = match stderr {
-        "discard" => Stderr::Discard,
-        "inherit" => Stderr::Inherit,
-        "merge" => Stderr::Merge,
-        "return" => Stderr::Return,
-        _ => {
-            return error(format!(
-                r#"{name}: stderr is "discard", "inherit", "merge" or "return", not "{stderr}""#
-            ));
+/// Options for `sh::capture` and `sh::capture_cached`.
+struct CaptureOpts {
+    stderr: super::Stderr,
+    timeout: Option<Duration>,
+    env: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+}
+
+impl Default for CaptureOpts {
+    fn default() -> Self {
+        Self {
+            stderr: super::Stderr::Discard,
+            timeout: None,
+            env: Vec::new(),
         }
-    };
+    }
+}
+
+fn parse_stderr(name: &str, stderr: &str) -> RhaiResult<super::Stderr> {
+    use super::Stderr;
+    match stderr {
+        "discard" => Ok(Stderr::Discard),
+        "inherit" => Ok(Stderr::Inherit),
+        "merge" => Ok(Stderr::Merge),
+        "return" => Ok(Stderr::Return),
+        _ => error(format!(
+            r#"{name}: stderr is "discard", "inherit", "merge" or "return", not "{stderr}""#
+        )),
+    }
+}
+
+fn parse_capture_opts(name: &str, map: rhai::Map) -> RhaiResult<CaptureOpts> {
+    let mut opts = CaptureOpts::default();
+    for (k, v) in map {
+        match k.as_str() {
+            "stderr" => {
+                let Ok(s) = v.into_immutable_string() else {
+                    return error(format!("{name}: stderr must be a string"));
+                };
+                opts.stderr = parse_stderr(name, &s)?;
+            }
+            "timeout" => {
+                if v.is_unit() {
+                    opts.timeout = None;
+                } else {
+                    let secs = if let Ok(n) = v.as_int() {
+                        n as f64
+                    } else if let Ok(f) = v.as_float() {
+                        f
+                    } else {
+                        return error(format!("{name}: timeout must be a positive number"));
+                    };
+                    if !secs.is_finite() || secs <= 0.0 {
+                        return error(format!("{name}: timeout must be a positive number"));
+                    }
+                    let Ok(dur) = Duration::try_from_secs_f64(secs) else {
+                        return error(format!("{name}: timeout is out of range"));
+                    };
+                    opts.timeout = Some(dur);
+                }
+            }
+            "env" => {
+                if v.is_unit() {
+                    opts.env.clear();
+                } else {
+                    let Some(env_map) = v.try_cast::<rhai::Map>() else {
+                        return error(format!("{name}: env must be a map"));
+                    };
+                    opts.env.clear();
+                    opts.env.reserve(env_map.len());
+                    for (ek, ev) in env_map {
+                        let key = to_shell(&ek)?;
+                        if key.is_empty() || key.contains(&b'=') {
+                            return error(format!("{name}: invalid environment variable name: {ek}"));
+                        }
+                        if ev.is_unit() {
+                            opts.env.push((key, None));
+                        } else if let Ok(s) = ev.into_immutable_string() {
+                            opts.env.push((key, Some(to_shell(&s)?)));
+                        } else {
+                            return error(format!("{name}: env values must be strings or ()"));
+                        }
+                    }
+                    opts.env.sort_by(|a, b| a.0.cmp(&b.0));
+                }
+            }
+            other => return error(format!(r#"{name}: unknown option "{other}""#)),
+        }
+    }
+    Ok(opts)
+}
+
+/// The program and arguments of `sh::capture` and `sh::capture_cached`.
+fn capture_argv_words(name: &str, argv: rhai::Array) -> RhaiResult<Vec<Vec<u8>>> {
     if argv.is_empty() {
         return error(format!(
             "{name}: the array is empty (it holds the program and its arguments)"
@@ -540,37 +618,50 @@ fn capture_args(name: &str, argv: rhai::Array, stderr: &str) -> RhaiResult<(Vec<
         };
         words.push(to_shell(&w)?);
     }
-    Ok((words, mode))
+    Ok(words)
 }
 
-/// `sh::capture(argv, stderr)`: runs the program `argv[0]` with the
-/// arguments `argv[1..]` (see [`super::capture_argv`]) and returns its
+fn env_refs(env: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<(&[u8], Option<&[u8]>)> {
+    env.iter().map(|(k, v)| (k.as_slice(), v.as_deref())).collect()
+}
+
+/// `sh::capture(argv, opts)`: runs the program `argv[0]` with the
+/// arguments `argv[1..]` (see [`super::capture_argv_opts`]) and returns its
 /// status and its output, and with `stderr` "return", its standard error,
 /// without trailing newlines.
-fn capture(argv: rhai::Array, stderr: &str) -> RhaiResult<rhai::Map> {
-    let (words, mode) = capture_args("capture", argv, stderr)?;
-    with_shell(|sh| match super::capture_argv(sh, &words, mode) {
-        Ok((status, out, err)) => Ok(captured(status, out, (mode == super::Stderr::Return).then_some(err))),
-        Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
-        Err(e) => error(format!("capture: {e}")),
-    })
+fn capture(argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<rhai::Map> {
+    let words = capture_argv_words("capture", argv)?;
+    let env = env_refs(&opts.env);
+    with_shell(
+        |sh| match super::capture_argv_opts(sh, &words, &env, opts.stderr, opts.timeout) {
+            Ok((status, out, err)) => Ok(captured(
+                status,
+                out,
+                (opts.stderr == super::Stderr::Return).then_some(err),
+            )),
+            Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
+            Err(e) => error(format!("capture: {e}")),
+        },
+    )
 }
 
-/// `sh::capture_cached(ttl, argv, stderr)`: what `sh::capture` returns,
-/// from the run of the same program and arguments in the same directory
-/// and with the same `PATH` up to `ttl` seconds ago if there was one
-/// (`capture_cache.rs`).
-fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai::Map> {
+/// `sh::capture_cached(ttl, argv, opts)`: what `sh::capture` returns,
+/// from the run of the same program, arguments and `env` overrides in the
+/// same directory and with the same `PATH` up to `ttl` seconds ago if there
+/// was one (`capture_cache.rs`).
+fn capture_cached(ttl: i64, argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<rhai::Map> {
     if ttl < 0 {
         return error(format!(
             "capture_cached: the time to keep the output is negative: {ttl}"
         ));
     }
-    let (words, mode) = capture_args("capture_cached", argv, stderr)?;
+    let words = capture_argv_words("capture_cached", argv)?;
+    let mode = opts.stderr;
     let result = |status, out, err| captured(status, out, (mode == super::Stderr::Return).then_some(err));
     with_shell(|sh| {
         if ttl == 0 {
-            return match super::capture_argv(sh, &words, mode) {
+            let env = env_refs(&opts.env);
+            return match super::capture_argv_opts(sh, &words, &env, mode, opts.timeout) {
                 Ok((status, out, err)) => Ok(result(status, out, err)),
                 Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
                 Err(e) => error(format!("capture_cached: {e}")),
@@ -579,6 +670,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai:
         let host = host(sh)?;
         let key = capture_cache::Key {
             argv: words,
+            env: opts.env,
             stderr: mode as u8,
             dir: sh.curdir.clone().or_else(sys::getcwd).unwrap_or_default(),
             path: sh.get_var(b"PATH").unwrap_or_default(),
@@ -586,7 +678,8 @@ fn capture_cached(ttl: i64, argv: rhai::Array, stderr: &str) -> RhaiResult<rhai:
         if let Some(e) = host.captures.borrow().get(&key, Instant::now()) {
             return Ok(result(e.status, e.out.clone(), e.err.clone()));
         }
-        match super::capture_argv(sh, &key.argv, mode) {
+        let env = env_refs(&key.env);
+        match super::capture_argv_opts(sh, &key.argv, &env, mode, opts.timeout) {
             Ok((status, out, err)) => {
                 let r = result(status, out.clone(), err.clone());
                 host.captures
@@ -884,15 +977,35 @@ fn sh_module() -> Module {
         })
     });
     m.set_native_fn("read_line", read_line);
-    m.set_native_fn("capture", |argv: rhai::Array| capture(argv, "discard"));
-    m.set_native_fn("capture", capture);
+    m.set_native_fn("capture", |argv: rhai::Array| capture(argv, CaptureOpts::default()));
+    m.set_native_fn("capture", |argv: rhai::Array, stderr: &str| {
+        let opts = CaptureOpts {
+            stderr: parse_stderr("capture", stderr)?,
+            ..CaptureOpts::default()
+        };
+        capture(argv, opts)
+    });
+    m.set_native_fn("capture", |argv: rhai::Array, opts: rhai::Map| {
+        let opts = parse_capture_opts("capture", opts)?;
+        capture(argv, opts)
+    });
     m.set_native_fn("capture", |_: &str| -> RhaiResult<rhai::Map> {
         error("capture: takes an array, the program and its arguments (sh::capture_sh runs shell code)")
     });
     m.set_native_fn("capture_cached", |ttl: i64, argv: rhai::Array| {
-        capture_cached(ttl, argv, "discard")
+        capture_cached(ttl, argv, CaptureOpts::default())
     });
-    m.set_native_fn("capture_cached", capture_cached);
+    m.set_native_fn("capture_cached", |ttl: i64, argv: rhai::Array, stderr: &str| {
+        let opts = CaptureOpts {
+            stderr: parse_stderr("capture_cached", stderr)?,
+            ..CaptureOpts::default()
+        };
+        capture_cached(ttl, argv, opts)
+    });
+    m.set_native_fn("capture_cached", |ttl: i64, argv: rhai::Array, opts: rhai::Map| {
+        let opts = parse_capture_opts("capture_cached", opts)?;
+        capture_cached(ttl, argv, opts)
+    });
     m.set_native_fn("cache_get", |key: &str| cache_get(key, rhai::Array::new()));
     m.set_native_fn("cache_get", cache_get);
     m.set_native_fn("cache_put", |key: &str, ttl: i64, value: Dynamic| {
@@ -2037,6 +2150,38 @@ mod tests {
         );
         assert_eq!(res, Err(TIMEOUT));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn per_call_timeout_returns_124_and_outer_deadline_wins() {
+        let mut sh = Shell::new();
+        sh.set_var(b"PATH", b"/usr/bin:/bin".to_vec()).unwrap();
+        // Per-call timeout without outer deadline returns 124 (even if child closes stdout).
+        let start = Instant::now();
+        let (status, _, _) = super::super::capture_argv_opts(
+            &mut sh,
+            &[
+                b"sh".to_vec(),
+                b"-c".to_vec(),
+                b"exec >/dev/null 2>&1; sleep 30".to_vec(),
+            ],
+            &[],
+            super::super::Stderr::Discard,
+            Some(Duration::from_millis(100)),
+        )
+        .unwrap();
+        assert_eq!(status, super::super::TIMEOUT_STATUS);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        // Outer deadline shorter than per-call timeout still aborts with TIMEOUT.
+        let _guard = DeadlineGuard::push(Duration::from_millis(100));
+        let res = super::super::capture_argv_opts(
+            &mut sh,
+            &[b"sleep".to_vec(), b"30".to_vec()],
+            &[],
+            super::super::Stderr::Discard,
+            Some(Duration::from_secs(10)),
+        );
+        assert_eq!(res, Err(TIMEOUT));
     }
 
     #[test]

@@ -12,8 +12,14 @@ err] -
 3 [8] -
 3 [8] -
 missing: 127 true
+0 [9:a] -
+0 [9:a] -
+0 [10:b] -
+0 [9:a] -
+cached timeout: 124
 capture_cached: the time to keep the output is negative: -1
 capture_cached: the array is empty (it holds the program and its arguments)
 capture_cached: the array must hold strings
 capture_cached: stderr is "discard", "inherit", "merge" or "return", not "bogus"
+capture_cached: timeout must be a positive number
 load: 0

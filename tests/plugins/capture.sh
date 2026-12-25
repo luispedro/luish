@@ -40,7 +40,40 @@ print(`both pipes: ${r.out.len} ${r.err.len}`);
 for bad in [|| sh::capture("echo hi"), || sh::capture([]), || sh::capture([1]), || sh::capture(["true"], "bogus")] {
     try { bad.call(); } catch (e) { print(e); }
 }
+// Options map: env (set, override, unset, PATH), stderr, timeout.
+let r = sh::capture(["sh", "-c", "echo $FOO:$BAR:${KEEP-unset}"], #{env: #{FOO: "hello", BAR: "world", KEEP: ()}});
+print(`opts env: ${r.status} [${r.out}]`);
+let r = sh::capture(["sh", "-c", "echo out; echo err >&2; exit 2"], #{stderr: "return", env: #{A: "1"}});
+print(`opts stderr: ${r.status} [${r.out}] [${r.err}]`);
+let r = sh::capture(["sh", "-c", "echo out; echo err >&2"], #{stderr: "merge"});
+print(`opts merge: [${r.out}]`);
+// Custom PATH in env finds executables in that PATH.
+let r = sh::capture(["custom_tool"], #{env: #{PATH: sh::cwd() + "/bin"}});
+print(`opts path: ${r.status} [${r.out}]`);
+// Timeout kills child (and its process group) and returns status 124.
+let r = sh::capture(["sh", "-c", "echo partial; sleep 30"], #{timeout: 0.15});
+print(`timeout: ${r.status} [${r.out}]`);
+let r = sh::capture(["sh", "-c", "echo fast"], #{timeout: 5});
+print(`timeout fast: ${r.status} [${r.out}]`);
+for bad in [
+    || sh::capture(["true"], #{unknown: 1}),
+    || sh::capture(["true"], #{stderr: 1}),
+    || sh::capture(["true"], #{timeout: 0}),
+    || sh::capture(["true"], #{timeout: -1.0}),
+    || sh::capture(["true"], #{timeout: "1"}),
+    || sh::capture(["true"], #{env: "bad"}),
+    || sh::capture(["true"], #{env: #{A: 1}}),
+    || sh::capture(["true"], #{env: #{"A=B": "1"}}),
+] {
+    try { bad.call(); } catch (e) { print(e); }
+}
 P
-echo in | __luish_internal plugin load ./argv.rhai 2>stderr
+mkdir -p bin
+cat > bin/custom_tool <<'T'
+#!/bin/sh
+echo from-custom-bin
+T
+chmod +x bin/custom_tool
+KEEP=yes echo in | KEEP=yes __luish_internal plugin load ./argv.rhai 2>stderr
 echo "load: $?"
 cat stderr

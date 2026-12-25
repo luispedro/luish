@@ -1462,21 +1462,25 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   each call about 19% of its instructions. Tests: `tests/plugins/builtins.sh`, `interrupt.sh`; benchmark against
   shell functions: `bench/extensions/` (results in `docs/performance.md`).
 - **`sh::capture`** takes the program and its arguments as an array, so that no word from the command line is parsed
-  as shell code (`capture_argv`): the child is forked as for `$(...)`, then `exec_argv` runs the program, so a function
-  or built-in of that name is never called, a script without `#!` runs with luish, and "not found" is reported to its
-  standard error (status 127). Standard input is /dev/null (a completer must never read the terminal); standard error
-  is discarded, inherited, merged (`2>&1`) or read through a second pipe, the two read together with `poll`
-  (`read_pipes`) so that a program filling one doesn't block. There is no way to set variables other than running
-  `env`. Shell code goes through `sh::capture_sh`; a string given to `sh::capture` is an
-  error that names it. Test: `tests/plugins/capture.sh`.
+  as shell code (`capture_argv_opts`): the child is forked as for `$(...)`, then `exec_argv` / `exec_named` runs the
+  program, so a function or built-in of that name is never called, a script without `#!` runs with luish, and "not
+  found" is reported to its standard error (status 127). Standard input is /dev/null (a completer must never read the
+  terminal); standard error is discarded, inherited, merged (`2>&1`) or read through a second pipe, the two read
+  together with `poll` (`read_pipes_until`) so that a program filling one doesn't block. The optional second argument
+  may be a stderr mode string or an options map (`stderr`, `env` — a map of strings to set or `()` to unset, including
+  `PATH` lookup via `alt_path` — and `timeout` in seconds). When `timeout` (or a hook/completer deadline) is active,
+  the child runs in its own process group (`setpgid(0, 0)`) and both pipe reads and child exit (`wait_child_until`)
+  are bounded; on per-call timeout expiry the process group is terminated and status `124` is returned (while an
+  outer hook/completer deadline still aborts the extension with `TIMEOUT`). Shell code goes through `sh::capture_sh`;
+  a string given to `sh::capture` is an error that names it. Tests: `tests/plugins/capture.sh`, unit tests in `rhai.rs`.
 - **`sh::capture_cached`** is `sh::capture` with a cache in memory (`plugins/capture_cache.rs`, on the `Host`; an
-  empty `HashMap`, so nothing until it is used), keyed on the arguments, where standard error goes, the current
-  directory (`curdir`) and `PATH`. Nothing is promised, so that the cache can drop entries at will: an entry is kept
-  for `ttl` seconds (clamped to 300), a failure for 3 s times the failures in a row (a failure is kept for its time
-  again after it expires, so that one soon after continues the run). Expired entries go when one is added, and the
-  oldest beyond 32 MiB or 4096 entries. `preexec` (interactive only) drops the entries with an argument whose base
-  name is a word of the command line that isn't an option or an assignment (`invalidate`): too many may go, which only
-  costs a run. std's `lib::help_of` (`-h` scraping) keeps its output 300 s. Tests: the unit tests in
+  empty `HashMap`, so nothing until it is used), keyed on the arguments, sorted `env` overrides, where standard error
+  goes, the current directory (`curdir`) and `PATH`. Nothing is promised, so that the cache can drop entries at will:
+  an entry is kept for `ttl` seconds (clamped to 300), a failure for 3 s times the failures in a row (a failure is kept
+  for its time again after it expires, so that one soon after continues the run). Expired entries go when one is added,
+  and the oldest beyond 32 MiB or 4096 entries. `preexec` (interactive only) drops the entries with an argument whose
+  base name is a word of the command line that isn't an option or an assignment (`invalidate`): too many may go, which
+  only costs a run. std's `lib::help_of` (`-h` scraping) keeps its output 300 s. Tests: the unit tests in
   `capture_cache.rs`, `tests/plugins/capture_cached.sh`, `capture_cached_invalidation` in `tests/interactive.rs`.
 - **`sh::cache_get` and `sh::cache_put`** keep a value that extension code computed (`plugins/value_cache.rs`, on
   the `Host`, empty until used), by plugin (`CURRENT`, so a module function caches for the plugin that calls it) and

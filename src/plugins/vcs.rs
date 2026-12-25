@@ -259,7 +259,7 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
         sys::close(w);
         let (mut read, stop) = super::read_pipes_until(&[r], super::rhai::deadline());
         if let Some(reason) = stop {
-            super::terminate_child(sh, pid);
+            super::terminate_child(sh, pid, false);
             return super::rhai::stop_err(reason);
         }
         let out = read.swap_remove(0);

@@ -20,5 +20,20 @@ capture: takes an array, the program and its arguments (sh::capture_sh runs shel
 capture: the array is empty (it holds the program and its arguments)
 capture: the array must hold strings
 capture: stderr is "discard", "inherit", "merge" or "return", not "bogus"
+opts env: 0 [hello:world:unset]
+opts stderr: 2 [out] [err]
+opts merge: [out
+err]
+opts path: 0 [from-custom-bin]
+timeout: 124 [partial]
+timeout fast: 0 [fast]
+capture: unknown option "unknown"
+capture: stderr must be a string
+capture: timeout must be a positive number
+capture: timeout must be a positive number
+capture: timeout must be a positive number
+capture: env must be a map
+capture: env values must be strings or ()
+capture: invalid environment variable name: A=B
 load: 0
 inherited

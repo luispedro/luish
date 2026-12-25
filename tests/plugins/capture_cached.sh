@@ -27,8 +27,16 @@ show(sh::capture_cached(60, fail));
 show(sh::capture_cached(60, fail));
 let r = sh::capture_cached(60, ["no-such-program"], "return");
 print(`missing: ${r.status} ${r.err.contains("no-such-program: not found")}`);
+// Options map: env is part of the cache key, timeout works natively.
+let envcmd = ["sh", "-c", "echo >> \"$HOME/runs\"; printf '%s:%s' \"$(wc -l < \"$HOME/runs\" | tr -d ' ')\" \"$V\""];
+show(sh::capture_cached(60, envcmd, #{env: #{V: "a"}}));
+show(sh::capture_cached(60, envcmd, #{env: #{V: "a"}}));
+show(sh::capture_cached(60, envcmd, #{env: #{V: "b"}}));
+show(sh::capture_cached(60, envcmd, #{env: #{V: "a"}}));
+let r = sh::capture_cached(60, ["sh", "-c", "sleep 30"], #{timeout: 0.1});
+print(`cached timeout: ${r.status}`);
 for bad in [|| sh::capture_cached(-1, ["true"]), || sh::capture_cached(1, []), || sh::capture_cached(1, [1]),
-            || sh::capture_cached(1, ["true"], "bogus")] {
+            || sh::capture_cached(1, ["true"], "bogus"), || sh::capture_cached(1, ["true"], #{timeout: -2})] {
     try { bad.call(); } catch (e) { print(e); }
 }
 P

@@ -1094,7 +1094,7 @@ fn capture(sh: &mut Shell, script: &[u8]) -> Result<(i32, Vec<u8>), &'static str
     sys::close(w);
     let (mut read, stop) = read_pipes_until(&[r], rhai::deadline());
     if let Some(reason) = stop {
-        terminate_child(sh, pid);
+        terminate_child(sh, pid, false);
         return Err(reason);
     }
     let out = read.swap_remove(0);
@@ -1116,8 +1116,14 @@ enum Stderr {
 }
 
 #[cfg(feature = "plugins")]
+/// Exit status returned when a per-call `timeout` on `sh::capture` expires
+/// (matching GNU `timeout(1)`).
+const TIMEOUT_STATUS: i32 = 124;
+
+#[cfg(feature = "plugins")]
+#[cfg_attr(not(test), allow(dead_code))]
 fn capture_argv(sh: &mut Shell, argv: &[Vec<u8>], stderr: Stderr) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
-    capture_argv_env(sh, argv, &[], stderr)
+    capture_argv_opts(sh, argv, &[], stderr, None)
 }
 
 #[cfg(feature = "plugins")]
@@ -1127,7 +1133,26 @@ fn capture_argv_env(
     extra_env: &[(&[u8], &[u8])],
     stderr: Stderr,
 ) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
+    let env: Vec<(&[u8], Option<&[u8]>)> = extra_env.iter().map(|&(k, v)| (k, Some(v))).collect();
+    capture_argv_opts(sh, argv, &env, stderr, None)
+}
+
+#[cfg(feature = "plugins")]
+fn capture_argv_opts(
+    sh: &mut Shell,
+    argv: &[Vec<u8>],
+    extra_env: &[(&[u8], Option<&[u8]>)],
+    stderr: Stderr,
+    timeout: Option<std::time::Duration>,
+) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
     use crate::sys;
+    let outer = rhai::deadline();
+    let call_deadline = timeout.map(|d| std::time::Instant::now() + d);
+    let effective = match (outer, call_deadline) {
+        (Some(o), Some(c)) => Some(o.min(c)),
+        (o, c) => o.or(c),
+    };
+    let own_pgrp = effective.is_some();
     let Ok((r, w)) = sys::pipe() else {
         return Err("cannot create a pipe");
     };
@@ -1153,6 +1178,9 @@ fn capture_argv_env(
     };
     if pid == 0 {
         rhai::reset_child();
+        if own_pgrp {
+            let _ = sys::setpgid(0, 0);
+        }
         sys::close(r);
         if let Ok(fd) = sys::open(b"/dev/null", libc::O_RDONLY, 0) {
             let _ = sys::dup_to_stdio(fd, 0);
@@ -1177,16 +1205,34 @@ fn capture_argv_env(
             sh.exec_argv(argv, None);
         } else {
             let mut env = sh.vars.environ();
+            let mut alt_path: Option<&[u8]> = None;
             for &(k, v) in extra_env {
                 let prefix = [k, b"="].concat();
                 env.retain(|e| !e.as_bytes().starts_with(&prefix));
-                let entry = [k, b"=", v].concat();
-                if let Ok(c) = std::ffi::CString::new(entry) {
-                    env.push(c);
+                match v {
+                    Some(val) => {
+                        if k == b"PATH" {
+                            alt_path = Some(val);
+                        }
+                        let entry = [k, b"=", val].concat();
+                        if let Ok(c) = std::ffi::CString::new(entry) {
+                            env.push(c);
+                        }
+                    }
+                    None => {
+                        if k == b"PATH" {
+                            alt_path = None;
+                            let _ = sh.vars.unset(b"PATH");
+                            sh.hash.clear();
+                        }
+                    }
                 }
             }
-            sh.exec_named(&argv[0], argv, None, &env);
+            sh.exec_named(&argv[0], argv, alt_path, &env);
         }
+    }
+    if own_pgrp {
+        let _ = sys::setpgid(pid, pid);
     }
     sys::close(w);
     let mut fds = vec![r];
@@ -1194,34 +1240,91 @@ fn capture_argv_env(
         sys::close(ew);
         fds.push(er);
     }
-    let (mut read, stop) = read_pipes_until(&fds, rhai::deadline());
-    if let Some(reason) = stop {
-        terminate_child(sh, pid);
-        return Err(reason);
-    }
+    let (mut read, stop) = read_pipes_until(&fds, effective);
     let err = if read.len() > 1 {
         read.pop().unwrap_or_default()
     } else {
         Vec::new()
     };
     let out = read.pop().unwrap_or_default();
-    Ok((sh.wait_for(pid), out, err))
+    let handle_stop = |sh: &mut Shell, reason: &'static str, out: Vec<u8>, err: Vec<u8>| {
+        terminate_child(sh, pid, own_pgrp);
+        if reason == rhai::TIMEOUT && call_deadline.is_some() && !outer.is_some_and(|o| std::time::Instant::now() >= o)
+        {
+            Ok((TIMEOUT_STATUS, out, err))
+        } else {
+            Err(reason)
+        }
+    };
+    if let Some(reason) = stop {
+        return handle_stop(sh, reason, out, err);
+    }
+    match wait_child_until(sh, pid, effective) {
+        Ok(status) => Ok((status, out, err)),
+        Err(reason) => handle_stop(sh, reason, out, err),
+    }
+}
+
+#[cfg(feature = "plugins")]
+fn wait_child_until(sh: &mut Shell, pid: i32, deadline: Option<std::time::Instant>) -> Result<i32, &'static str> {
+    let Some(deadline) = deadline else {
+        return Ok(sh.wait_for(pid));
+    };
+    let mut pause_ms = 1i32;
+    loop {
+        match crate::sys::waitpid(pid, libc::WNOHANG) {
+            Ok(Some((_, ws))) => return Ok(ws.code()),
+            Ok(None) => {}
+            Err(libc::EINTR) => {}
+            Err(_) => return Ok(sh.wait_for(pid)),
+        }
+        if crate::signals::is_pending(libc::SIGINT) {
+            return Err(rhai::INTERRUPTED);
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(rhai::TIMEOUT);
+        }
+        let rem_ms = deadline.duration_since(now).as_millis().min(i32::MAX as u128) as i32;
+        let wait_ms = rem_ms.clamp(1, pause_ms);
+        // SAFETY: empty poll used as a brief sleep bounded by the deadline.
+        unsafe { libc::poll(std::ptr::null_mut(), 0, wait_ms) };
+        pause_ms = (pause_ms * 2).min(10);
+    }
 }
 
 #[cfg(feature = "plugins")]
 /// Terminates and reaps a timed-out or interrupted helper child process.
-pub(super) fn terminate_child(sh: &mut Shell, pid: i32) {
+/// When `pgrp` is true, signals the child's process group (`-pid`) as well
+/// so grandchildren are also terminated.
+pub(super) fn terminate_child(sh: &mut Shell, pid: i32, pgrp: bool) {
     use crate::sys;
-    let _ = sys::kill(pid, libc::SIGTERM);
+    let signal_target = |sig| {
+        if pgrp {
+            let _ = sys::kill(-pid, sig);
+        }
+        let _ = sys::kill(pid, sig);
+    };
+    signal_target(libc::SIGTERM);
     for _ in 0..10 {
-        if let Ok(Some(_)) = sys::waitpid(pid, libc::WNOHANG) {
-            return;
+        match sys::waitpid(pid, libc::WNOHANG) {
+            Ok(Some(_)) | Err(libc::ECHILD) => return,
+            _ => {}
         }
         // SAFETY: empty poll used as a brief 5ms wait without signals.
         unsafe { libc::poll(std::ptr::null_mut(), 0, 5) };
     }
-    let _ = sys::kill(pid, libc::SIGKILL);
-    let _ = sh.wait_for(pid);
+    signal_target(libc::SIGKILL);
+    loop {
+        match sys::waitpid(pid, 0) {
+            Ok(Some(_)) | Err(libc::ECHILD) => return,
+            Err(libc::EINTR) => continue,
+            _ => {
+                let _ = sh.wait_for(pid);
+                return;
+            }
+        }
+    }
 }
 
 #[cfg(feature = "plugins")]
