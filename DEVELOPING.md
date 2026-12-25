@@ -84,8 +84,8 @@ src/
 │                       # escape.rs (ssh's ~ escapes), chaos.rs (a bad network, for testing)
 └── plugins/            # mod.rs (the `plugin` built-in), package.rs (config.toml's [plugins], plugin.toml,
                         # plugins.lock), fetch.rs (git), add.rs (`plugin add`), ui.rs (`plugin`'s output), rhai.rs,
-                        # capture_cache.rs (sh::capture_cached), value_cache.rs (sh::cache_get), fs.rs, vcs.rs,
-                        # bytes.rs
+                        # capture_cache.rs (sh::capture_cached), value_cache.rs (sh::cache_get), fs.rs, json.rs,
+                        # vcs.rs, bytes.rs
 tests/
 ├── cases/              # differential cases (*.sh, with .expected/.status/.stdin where needed)
 ├── plugins/            # plugin cases (*.sh with .expected, .stderr)
@@ -1521,6 +1521,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
 - **`fs::realpath`** is `realpath(3)` (Rust's `canonicalize`): physical, so `..` after a symbolic link is the target's
   parent (unlike `cd`'s logical paths and `fs::find_up`), and relative to the process's directory, which `cd` keeps
   as the shell's. A path that doesn't exist gives `()`. Test: `tests/plugins/fs.sh`.
+- **`json::parse` and `json::read_file`** (`plugins/json.rs`): a zero-dependency RFC 8259 parser directly into
+  `rhai::Dynamic` (objects as `Map`, arrays as `Array`, integers fitting `i64` as `i64`, other finite numbers as `f64`,
+  booleans as `bool`, `null` as `()`), capped at 128 levels of nesting. Unlike Rhai's `parse_json`, any JSON value is
+  accepted and syntax errors (or missing/unreadable/non-UTF-8 files in `read_file`) return `()` instead of throwing an
+  uncatchable syntax error. Tests: unit tests in `json.rs`, `tests/plugins/json.sh`.
 - Arrays: `sh::getvar` gives `$a` (a string), so existing extensions are unaffected; `sh::getarray` and `sh::getmap`
   read the elements and keys, and `sh::setvar` is overloaded on Rhai's `Array` and `Map`, going through
   `Shell::try_set_var_value` (the variable's attributes, the local scope and the `path` tie apply, and errors are

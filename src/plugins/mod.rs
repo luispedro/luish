@@ -17,6 +17,8 @@ mod fetch;
 #[cfg(feature = "plugins")]
 mod fs;
 #[cfg(feature = "plugins")]
+mod json;
+#[cfg(feature = "plugins")]
 mod package;
 #[cfg(feature = "plugins")]
 mod rhai;

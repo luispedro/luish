@@ -1,0 +1,9 @@
+obj: 1 4 true false true x -3.5
+arr: 10 20 30
+prim: hi 42 true false true
+invalid: ok
+file: luish 6 true true
+array file: 2 2
+bad files: true true true true
+nul: string contains a NUL byte
+load: 0

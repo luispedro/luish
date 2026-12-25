@@ -69,7 +69,7 @@ $ plugin run ./count.rhai a b; echo $?
 0
 ```
 
-The code has the [`sh`](#the-sh-module), [`fs`](#the-fs-module) and [`vcs`](#the-vcs-module) modules, as an extension
+The code has the [`sh`](#the-sh-module), [`fs`](#the-fs-module), [`json`](#the-json-module) and [`vcs`](#the-vcs-module) modules, as an extension
 does, and `argv`: the file (or `-c`) and the arguments. Its last value (or `return`'s) is the exit status if it is an
 integer or a boolean, as for [a command](#commands-written-in-rhai-shbuiltin). As it isn't part of a plugin, it can't
 register hooks, completers or commands (use `plugin load -c` for that), and `sh::plugin_dir()` and
@@ -507,6 +507,21 @@ if fs::newer("aliases.txt", `${sh::getvar("HOME")}/.cache/aliases`) {
 
 Integers in Rhai are 64-bit, as in shell arithmetic. Floating-point numbers are available too, for example to time
 things with `timestamp()` and `.elapsed`.
+
+## The `json` module
+
+The `json` module parses RFC 8259 JSON into Rhai values (maps, arrays, strings, integers, floats, booleans and `()`
+for `null`). Unlike Rhai's built-in `parse_json`, it accepts any JSON value (including top-level arrays and primitives)
+and never throws on malformed input: any parse error gives `()`.
+
+| Function | Description |
+|---|---|
+| `json::parse(text)` | Parse `text` as JSON, or return `()` on any parse error |
+| `json::read_file(path)` | Read and parse the JSON file `path`, or return `()` if it is missing, unreadable, not valid UTF-8 or not valid JSON |
+
+```rhai
+let cfg = json::read_file(`${home}/.config/app/settings.json`) ?? #{};
+```
 
 ## The `vcs` module
 

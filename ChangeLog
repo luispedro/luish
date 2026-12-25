@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: add fallible `json::parse` and `json::read_file` for Rhai extensions
     * printf: bound buffered output at 64 MiB so huge width/precision specifiers fail cleanly instead of OOMing the shell
     * Line editor: skip syntax highlighting on pasted lines larger than 32 KiB to avoid redraw stalls
     * History file: cap incremental reads at 64 MiB, separate appends after unterminated lines, and preserve symlinks when trimming

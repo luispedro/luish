@@ -1107,6 +1107,7 @@ fn new_engine() -> Engine {
     let mut engine = Engine::new();
     engine.register_static_module("sh", sh_module().into());
     engine.register_static_module("fs", super::fs::module().into());
+    engine.register_static_module("json", super::json::module().into());
     engine.register_static_module("vcs", super::vcs::module().into());
     engine.set_module_resolver(Resolver);
     // `eval` compiles and runs a string, which would bypass the source and
