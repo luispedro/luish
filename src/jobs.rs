@@ -126,6 +126,9 @@ pub struct JobTable {
     slots: Vec<Option<Job>>,
     /// Slot indices, from the current job to the least recent one.
     order: Vec<usize>,
+    /// Exit statuses of non-job children (`NoJob`, e.g. command or process
+    /// substitutions) that were reaped by `waitpid(-1)` before `wait_for`.
+    reaped: Vec<(i32, WaitStatus)>,
 }
 
 impl JobTable {
@@ -222,12 +225,18 @@ impl JobTable {
     }
 
     /// Records the new status of a child. Returns the slot of its job, or
-    /// `None` if it isn't one of ours.
+    /// `None` if it isn't one of ours (in which case an exit/signal status is
+    /// stashed so a later `wait_for(pid)` does not lose it to `ECHILD`).
     pub fn record(&mut self, pid: i32, ws: WaitStatus) -> Option<usize> {
-        let i = self.order.iter().copied().find(|&i| {
+        let Some(i) = self.order.iter().copied().find(|&i| {
             let j = self.get(i);
             j.state != JobState::Done && j.procs.iter().any(|p| p.pid == pid)
-        })?;
+        }) else {
+            if matches!(ws, WaitStatus::Exited(_) | WaitStatus::Signaled(_, _)) {
+                self.stash_reaped(pid, ws);
+            }
+            return None;
+        };
         let job = self.get_mut(i);
         for p in &mut job.procs {
             if p.pid == pid {
@@ -270,9 +279,31 @@ impl JobTable {
             .find(|&i| self.get(i).procs.iter().any(|p| p.pid == pid))
     }
 
+    fn stash_reaped(&mut self, pid: i32, ws: WaitStatus) {
+        const MAX_REAPED: usize = 64;
+        self.reaped.retain(|&(p, _)| p != pid);
+        if self.reaped.len() >= MAX_REAPED {
+            self.reaped.remove(0);
+        }
+        self.reaped.push((pid, ws));
+    }
+
+    /// Takes a stashed exit status for a non-job child previously reaped by
+    /// `waitpid(-1)`.
+    pub fn take_reaped(&mut self, pid: i32) -> Option<WaitStatus> {
+        let pos = self.reaped.iter().position(|&(p, _)| p == pid)?;
+        Some(self.reaped.remove(pos).1)
+    }
+
+    /// Drops any stale stashed status for `pid` when the OS reuses a PID.
+    pub fn forget_reaped(&mut self, pid: i32) {
+        self.reaped.retain(|&(p, _)| p != pid);
+    }
+
     pub fn clear(&mut self) {
         self.slots.clear();
         self.order.clear();
+        self.reaped.clear();
     }
 }
 

@@ -102,6 +102,10 @@ pub struct Shell {
     /// The `<(...)` and `>(...)` substitutions of the commands running now,
     /// closed when their command ends (`exec/procsubst.rs`).
     pub procsubs: Vec<crate::exec::ProcSub>,
+    /// Pipe fds of an ancestor shell's process substitutions inherited across
+    /// a fork, kept open for the current subshell/command but closed in
+    /// nested process substitutions and background jobs.
+    pub inherited_procsub_fds: Vec<i32>,
     /// Processes of substitutions that may outlive their command, to reap.
     pub procsub_orphans: Vec<i32>,
     /// Saved variables for `local`, one frame per function call.
@@ -226,6 +230,7 @@ impl Shell {
             pid,
             subst_status: None,
             procsubs: Vec::new(),
+            inherited_procsub_fds: Vec::new(),
             procsub_orphans: Vec::new(),
             locals: Vec::new(),
             local_options: Vec::new(),

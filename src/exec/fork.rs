@@ -47,6 +47,11 @@ impl Shell {
             Ok(0) => {
                 let jobctl = self.jobctl.take();
                 self.child_reset();
+                if matches!(kind, ForkKind::Background(_)) {
+                    for fd in self.inherited_procsub_fds.drain(..) {
+                        sys::close(fd);
+                    }
+                }
                 match (kind, &jobctl) {
                     (ForkKind::Foreground(pgid) | ForkKind::Background(pgid), Some(t)) => {
                         let pgid = if pgid == 0 { sys::getpid() } else { pgid };
@@ -85,6 +90,7 @@ impl Shell {
                 if let Some(mask) = &saved_mask {
                     sys::set_signal_mask(mask);
                 }
+                self.jobs.forget_reaped(pid);
                 if let (ForkKind::Foreground(pgid) | ForkKind::Background(pgid), true) = (kind, self.jobctl()) {
                     // This can fail because the child does it too.
                     let _ = sys::setpgid(pid, if pgid == 0 { pid } else { pgid });
@@ -104,6 +110,11 @@ impl Shell {
     fn child_reset(&mut self) {
         self.in_subshell = true;
         self.jobs.clear();
+        for p in self.procsubs.drain(..) {
+            if let crate::exec::ProcSub::Pipe { fd, .. } = p {
+                self.inherited_procsub_fds.push(fd);
+            }
+        }
         self.procsub_orphans.clear();
         self.vars.child_reset();
         // Traps with an action are reset; ignored signals stay ignored.
@@ -182,7 +193,11 @@ impl Shell {
                 Ok(None) => continue,
                 Err(libc::EINTR) => continue,
                 Err(_) => {
-                    // Already reaped (e.g. by `wait`).
+                    // Already reaped (e.g. by `wait`, `reap_jobs`, or `wait_any`).
+                    if let Some(ws) = self.jobs.take_reaped(pid) {
+                        report_signaled(&ws);
+                        return ws.code();
+                    }
                     let status = self.jobs.find_pid(pid).and_then(|i| {
                         let p = self.jobs.get(i).procs.iter().find(|p| p.pid == pid)?;
                         p.status.map(|s| s.code())

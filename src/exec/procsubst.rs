@@ -25,14 +25,17 @@ pub enum ProcSub {
     File(Vec<u8>),
 }
 
-/// In a child: closes the shell's ends of the pipes of the substitutions
-/// (a `>(...)` would never see the end of its input), and forgets the
-/// files, which are the parent's to remove.
-fn forget_procsubs(procsubs: &mut Vec<ProcSub>) {
+/// In a process-substitution child: closes the shell's ends of the pipes of
+/// any active (or inherited) substitutions (otherwise a `>(...)` would never
+/// see EOF), and forgets any temporary files, which belong to the parent.
+fn forget_procsubs(procsubs: &mut Vec<ProcSub>, inherited: &mut Vec<i32>) {
     for p in procsubs.drain(..) {
         if let ProcSub::Pipe { fd, .. } = p {
             sys::close(fd);
         }
+    }
+    for fd in inherited.drain(..) {
+        sys::close(fd);
     }
 }
 
@@ -76,7 +79,7 @@ impl Shell {
             }
         };
         if pid == 0 {
-            forget_procsubs(&mut self.procsubs);
+            forget_procsubs(&mut self.procsubs, &mut self.inherited_procsub_fds);
             sys::close(ours);
             let target = if output { 0 } else { 1 };
             if theirs != target {
@@ -113,7 +116,7 @@ impl Shell {
             }
         };
         if pid == 0 {
-            forget_procsubs(&mut self.procsubs);
+            forget_procsubs(&mut self.procsubs, &mut self.inherited_procsub_fds);
             if fd != 1 {
                 let _ = sys::dup2(fd, 1);
                 sys::close(fd);
@@ -170,7 +173,8 @@ impl Shell {
     }
 
     fn reap_procsub_orphans(&mut self) {
-        self.procsub_orphans
-            .retain(|&pid| matches!(sys::waitpid(pid, libc::WNOHANG), Ok(None)));
+        self.procsub_orphans.retain(|&pid| {
+            self.jobs.take_reaped(pid).is_none() && matches!(sys::waitpid(pid, libc::WNOHANG), Ok(None))
+        });
     }
 }
