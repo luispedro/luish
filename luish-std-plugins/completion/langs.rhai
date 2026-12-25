@@ -2,6 +2,7 @@
 // (and mamba), pixi, npm, npx, yarn and pnpm (see lib.rhai for their
 // fields). uv and pixi are read from their own `-h`.
 
+import "help" as help;
 import "kinds" as kinds;
 import "lib" as lib;
 
@@ -129,9 +130,9 @@ fn conda_envs() {
 
 // The packages installed in a conda environment: the one of `-n` or `-p`,
 // or the active one.
-fn conda_packages(words) {
-    let prefix = kinds::option_value(words, "-p", "--prefix");
-    let name = kinds::option_value(words, "-n", "--name");
+fn conda_packages(words, ctx) {
+    let prefix = kinds::opt_last(ctx, words, "-p", "--prefix");
+    let name = kinds::opt_last(ctx, words, "-n", "--name");
     if prefix == () && name != () {
         let root = conda_root();
         prefix = if root == () { () } else if name == "base" { root } else { root + "envs/" + name };
@@ -288,13 +289,13 @@ fn npm_bins() {
     if p == () { [] } else { fs::list_dir(p + "/.bin") ?? [] }
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
         "pip_installed" => python_packages(sh::which(words[0])),
         "venv_installed" => python_packages(if fs::is_file(".venv/bin/python") { ".venv/bin/python" } else { () }),
         "pyproject_deps" => pyproject_deps(),
         "conda_envs" => conda_envs(),
-        "conda_packages" => conda_packages(words),
+        "conda_packages" => conda_packages(words, ctx),
         "pixi_tasks" => pixi_tasks(),
         "pixi_envs" => pixi_envs(),
         "pixi_deps" => pixi_deps(),
@@ -518,9 +519,7 @@ fn pip() {
 
 // uv, from its `-h`, with the arguments `-h` doesn't give.
 fn uv(path) {
-    let s = lib::help_spec(lib::help_of(path));
-    s.guess_values = true;
-    s.sub_spec = "langs:" + path;
+    let s = help::spec(path, #{sub_spec: "langs", help_command: true});
     s.values.mixin(#{"--python": "none", "-p": "none", "--package": "none", "--with": "none", "--from": "none"});
     switch path {
         "uv remove" => { s.args = ["langs:pyproject_deps"]; }
@@ -536,9 +535,7 @@ fn uv(path) {
 
 // pixi, from its `-h`, with the arguments `-h` doesn't give.
 fn pixi(path) {
-    let s = lib::help_spec(lib::help_of(path));
-    s.guess_values = true;
-    s.sub_spec = "langs:" + path;
+    let s = help::spec(path, #{sub_spec: "langs", help_command: true});
     s.values.mixin(#{"-e": "langs:pixi_envs", "--environment": "langs:pixi_envs"});
     switch path {
         "pixi run" => { s.args = ["langs:pixi_tasks", "files"]; }

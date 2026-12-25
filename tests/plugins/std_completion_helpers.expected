@@ -1,0 +1,124 @@
+load 0
+=== help module
+--- faketool 
+grp 	nested group
+help 	print help
+run 	run a job
+--- faketool run --format=
+--format=json 
+--format=yaml 
+--- faketool help 
+grp 	nested group
+help 	print help
+run 	run a job
+--- faketool help run 
+--- faketool grp 
+alpha 	first nested cmd
+beta 	second nested cmd
+help 	nested help
+--- faketool grp help 
+alpha 	first nested cmd
+beta 	second nested cmd
+help 	nested help
+--- faketool grp alpha -
+-n 	count
+--- stderrtool 
+align 	align sequences
+index 	index database
+--- missingtool data/
+data/__pycache__/
+data/a.fa 
+data/b.fa.gz 
+data/c.txt 
+data/sub/
+=== layered values, inherited args, help_subcommand
+--- demo inherit -i 
+parent_in 
+--- demo inherit --input 
+parent_in 
+--- demo inherit 
+default_pos 
+--- demo override -i 
+sub_in 
+--- demo override --input 
+sub_in 
+--- demo override -r 
+parent_ref 
+--- demo override 
+custom_pos 
+--- demo help 
+ctx 	inspects scanned ctx
+help 	show help
+inherit 	inherits parent args and values
+kinds 	exercises kind combinators
+override 	overrides --input and args
+--- demo help override 
+--- modecmd -S -i 
+mode_in 
+--- modecmd -S --input 
+mode_in 
+--- modecmd -S 
+base_arg 
+=== kind combinators
+--- demo kinds --fasta data/
+data/a.fa 
+data/b.fa.gz 
+data/sub/
+--- demo kinds --kw 
+auto 
+bin/
+data/
+dup.fa 
+myplug/
+stdin 	read standard input
+--- demo kinds --kw data/
+data/a.fa 
+data/sub/
+--- demo kinds --list 
+alpha 	first
+beta 
+gamma 
+--- demo kinds --list alpha,
+alpha,beta 
+alpha,gamma 
+--- demo kinds --list alpha,be
+alpha,beta 
+--- demo kinds --sep foo::
+foo::bar 
+foo::baz 
+=== ctx scanning
+--- demo -C g.cfg -v ctx -c c1 -w workdir --cfg=c2 pos1 -- -notopt 
+args=\[\"pos1\",\ \"-notopt\"] 
+c=\[\"c1\",\ \"c2\"] 
+cfg=\[\"g.cfg\"] 
+given=\[\"-C\",\ \"--config\",\ \"-v\",\ \"-c\",\ \"--cfg\",\ \"-w\",\ \"--work\",\ \"-c\",\ \"--cfg\"] 
+w=\[\"workdir\"] 
+=== unit checks
+xdg_unset_cfg=/fakehome/.config
+xdg_unset_data=/fakehome/.local/share
+xdg_unset_cache=/fakehome/.cache
+xdg_empty_cfg=/fakehome/.config
+xdg_rel_data=/fakehome/.local/share
+xdg_abs_cache=/custom/cache
+is_name(ok)=true
+is_name(foo-bar_1.2)=true
+is_name()=false
+is_name(-flag)=false
+is_name(a b)=false
+is_name(a;b)=false
+is_name(a/b)=false
+empty_cmds_is_unit=true
+bad_name_text=true
+with_words_unit=true
+clean_warnings=0
+guessed_warnings=0
+warn: option -a has multiple entries in values (-a, --alpha)
+warn: value-taking option -b is missing from values
+warn: args_if key "--ghost" does not match any option
+warn: unknown kind "bogus_kind" in args
+warn: subs key "r" is not a primary command in commands
+warn: r: value-taking option -z is missing from values
+warn: r: values key "--dead" does not match any option
+warn: r: unknown kind "bogus_kind" in args
+warn2: subs given without commands
+warn3: mode key "-Q" does not match any option

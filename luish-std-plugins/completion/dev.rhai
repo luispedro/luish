@@ -2,16 +2,13 @@
 // C compilers (gcc, clang), cmake, meson, ninja, gdb, python, sqlite3 and
 // editors (vim, nvim, nano, emacs) (see lib.rhai for their fields).
 
+import "help" as help;
 import "kinds" as kinds;
-import "lib" as lib;
 
 // The spec of a program from its `-h`, whose subcommands are also read
 // from theirs (`path` is the command, with its subcommands).
 fn from_help(path) {
-    let s = lib::help_spec(lib::help_of(path));
-    s.guess_values = true;
-    s.sub_spec = "dev:" + path;
-    s
+    help::spec(path, #{sub_spec: "dev", help_command: true})
 }
 
 // The nearest Cargo.toml, read, or ().
@@ -171,9 +168,9 @@ fn rust_components() {
 }
 
 // The targets of the build.ninja in the directory of `-C`.
-fn ninja_targets(words) {
-    let dir = kinds::option_value(words, "-C", "");
-    let file = kinds::option_value(words, "-f", "");
+fn ninja_targets(words, ctx) {
+    let dir = kinds::opt_last(ctx, words, "-C", "");
+    let file = kinds::opt_last(ctx, words, "-f", "");
     let cmd = ["ninja"] + (if dir == () { [] } else { ["-C", kinds::tilde(dir)] })
         + (if file == () { [] } else { ["-f", kinds::tilde(file)] }) + ["-t", "targets", "all"];
     let out = [];
@@ -224,7 +221,7 @@ fn python_modules() {
     out
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
         "cargo_packages" => cargo_packages(),
         "cargo_bins" => cargo_targets("bin"),
@@ -237,7 +234,7 @@ fn kind(name, cur, words) {
         "toolchains" => toolchains(),
         "rust_targets" => rust_targets(),
         "rust_components" => rust_components(),
-        "ninja_targets" => ninja_targets(words),
+        "ninja_targets" => ninja_targets(words, ctx),
         "tags" => tags(),
         "python_modules" => python_modules(),
         _ => throw `unknown kind: ${name}`,
@@ -322,6 +319,7 @@ fn cargo() {
     }
     s.values.mixin(cargo_values());
     s.guess_values = true;
+    s.help_subcommand = true;
     s.sub_spec = "dev:cargo";
     s.skip = #{"+": "dev:toolchains"};
     s
@@ -335,7 +333,6 @@ fn sub_spec(path, sub) {
             "remove" | "rm" => ["dev:cargo_deps"],
             "add" | "install" | "search" | "uninstall" | "yank" | "owner" | "info" | "test" | "t" | "bench" => ["none"],
             "new" | "init" => ["dirs"],
-            "help" => [parse_commands_of("cargo")],
             _ => s.args,
         };
     } else if path == "rustup" {
@@ -361,12 +358,6 @@ fn sub_spec(path, sub) {
     }
     s.values = v;
     s
-}
-
-// The names of the subcommands of a program, from its `-h`.
-fn parse_commands_of(path) {
-    let s = lib::help_spec(lib::help_of(path));
-    lib::parse_commands(s.commands ?? "").map(|c| #{value: c.names[0], desc: c.desc})
 }
 
 fn rustup() {
@@ -425,6 +416,7 @@ fn golang() {
         -shuffle MODE  randomize the order of tests (off, on, N)
     `;
     #{
+        help_subcommand: true,
         commands: `
             bug  start a bug report
             build  compile packages and dependencies
@@ -663,6 +655,7 @@ fn meson() {
     };
     let dir = #{opts: "-C DIR  the build directory\n-h, --help  show the help", values: #{"-C": "dirs"}};
     #{
+        help_subcommand: true,
         commands: `
             setup  configure the project
             configure  change the options of a configured project

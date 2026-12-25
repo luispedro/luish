@@ -55,7 +55,7 @@ fn zsh_options() {
     if r.status == 0 { r.out.split("\n") } else { [] }
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
         "luish" => luish_options(),
         "dash" => dash_options(),

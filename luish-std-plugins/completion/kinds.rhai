@@ -1,14 +1,40 @@
 // What the values of options and the arguments of commands complete to,
-// by kind: `complete(kind, cur, words)` completes the word `cur` (the
-// value, without an option before it) of the command `words`.
+// by kind: `complete(kind, cur, words, ctx)` completes the word `cur` (the
+// value, without an option before it) of the command `words`, with `ctx`
+// holding the scanned `args`, `given` options and `opt_values` from `lib`.
 //
 // The kinds are listed in docs/extensions.md ("Reusing std's completion
-// engine"). `MODULE:NAME` is `MODULE::kind(NAME, cur, words)`: one of
+// engine"). `MODULE:NAME` is `MODULE::kind(NAME, cur, words, ctx)`: one of
 // std's modules, or `@SOURCE/PLUGIN/MODULE` in another plugin. An array is
 // its own candidates.
 
 fn home() {
     sh::getvar("HOME") ?? ""
+}
+
+// An XDG base directory: `$name` if set, non-empty and absolute (per the XDG
+// Base Directory specification), else `fallback`.
+fn xdg_dir(name, fallback) {
+    let v = sh::env_or(name, "");
+    if v.starts_with("/") { v } else { fallback }
+}
+
+fn xdg_config() {
+    xdg_dir("XDG_CONFIG_HOME", home() + "/.config")
+}
+
+fn xdg_data() {
+    xdg_dir("XDG_DATA_HOME", home() + "/.local/share")
+}
+
+fn xdg_cache() {
+    xdg_dir("XDG_CACHE_HOME", home() + "/.cache")
+}
+
+// Whether `s` is a safe command/subcommand/identifier name to pass to an
+// external program: letters, digits, `.`, `_` and `-`, not starting with `-`.
+fn is_name(s) {
+    s != "" && !s.starts_with("-") && !sh::matches("*[!A-Za-z0-9._-]*", s)
 }
 
 // A path as the shell would expand a leading `~`.
@@ -18,14 +44,7 @@ fn tilde(p) {
 
 // The directory part of a word (up to its last `/`), and the rest.
 fn split_dir(cur) {
-    let slash = -1;
-    let k = 0;
-    for c in cur.chars() {
-        if c == '/' {
-            slash = k;
-        }
-        k += 1;
-    }
+    let slash = cur.last_index_of("/");
     [cur.sub_string(0, slash + 1), cur.sub_string(slash + 1)]
 }
 
@@ -59,13 +78,18 @@ fn files_matching(cur, pattern) {
     for n in sh::glob("*(" + g[1] + "-/M)", g[0]) {
         out.push(#{value: n, suffix: ""});
     }
-    out += sh::glob(pattern + "(" + g[1] + "^-/)", g[0]);
+    if pattern != "" {
+        out += sh::glob(pattern + "(" + g[1] + "^-/)", g[0]);
+    }
     #{prefix: parts[0], candidates: out}
 }
 
 // A shell pattern for the names that end with one of `suffixes` (such as
 // `[".tar.gz", ".tgz"]`), for `files_matching`.
 fn ending_with(suffixes) {
+    if suffixes.is_empty() {
+        return "";
+    }
     let alts = "";
     for (s, i) in suffixes {
         if i > 0 {
@@ -79,6 +103,75 @@ fn ending_with(suffixes) {
         }
     }
     if suffixes.len() == 1 { "*" + alts } else { "*{" + alts + "}" }
+}
+
+// `suffixes` and the same with each common compression suffix.
+fn compressed(suffixes) {
+    let out = [];
+    for s in suffixes {
+        out.push(s);
+        for z in [".gz", ".bz2", ".xz", ".zst"] {
+            out.push(s + z);
+        }
+    }
+    out
+}
+
+// The files of the directory of `cur` whose names end with one of `suffixes`,
+// and the directories.
+fn with_suffix(cur, suffixes) {
+    files_matching(cur, ending_with(suffixes))
+}
+
+// The same, without the directories named in `skip` (e.g. `["__pycache__"]`).
+fn with_suffix(cur, suffixes, skip) {
+    let r = with_suffix(cur, suffixes);
+    r.candidates = r.candidates.filter(
+        |c| type_of(c) == "string" || !skip.contains(c.value.sub_string(0, c.value.len() - 1)),
+    );
+    r
+}
+
+// Add `words` (each a string, `[value, desc]`, or candidate map) to a file
+// listing `r` when `r.prefix == ""` (no directory typed yet), skipping empty
+// strings and duplicates already in `r.candidates`.
+fn with_words(r, words) {
+    if r != () && r.prefix == "" {
+        let seen = #{};
+        for c in r.candidates {
+            seen[if type_of(c) == "map" { c.value } else { c }] = true;
+        }
+        for w in words {
+            let item = if type_of(w) == "array" { #{value: w[0], desc: w[1]} } else { w };
+            let val = if type_of(item) == "map" { item.value } else { item };
+            if val != "" && !seen.contains(val) {
+                seen[val] = true;
+                r.candidates.push(item);
+            }
+        }
+    }
+    r
+}
+
+// Complete the item after the last `sep` in `cur`, among `candidates`
+// (strings or candidate maps), excluding items already present before it.
+fn sep_list(cur, sep, candidates) {
+    let k = cur.last_index_of(sep);
+    if k < 0 {
+        return #{prefix: "", candidates: candidates};
+    }
+    let prefix = cur.sub_string(0, k + sep.len());
+    let given = cur.sub_string(0, k).split(sep);
+    #{
+        prefix: prefix,
+        candidates: candidates.filter(|c| !given.contains(if type_of(c) == "map" { c.value } else { c })),
+    }
+}
+
+// Complete the item after the last comma in `cur`, excluding items already
+// present before it.
+fn comma_list(cur, candidates) {
+    sep_list(cur, ",", candidates)
 }
 
 fn dirs(cur) {
@@ -318,14 +411,7 @@ fn page_name(f) {
             break;
         }
     }
-    let dot = -1;
-    let k = 0;
-    for c in f.chars() {
-        if c == '.' {
-            dot = k;
-        }
-        k += 1;
-    }
+    let dot = f.last_index_of(".");
     if dot > 0 { f.sub_string(0, dot) } else { f }
 }
 
@@ -370,14 +456,19 @@ fn sections() {
     ]
 }
 
-// The section `man` was given (the argument before the page), or ().
-fn man_section(words) {
-    let prev = ();
-    for w in words.extract(1, words.len() - 2) {
-        if !w.starts_with("-") {
-            prev = w;
+// The section `man` was given (the positional argument before the page), or ().
+fn man_section(words, ctx) {
+    let prev = if ctx != () && ctx.args != () {
+        if ctx.args.is_empty() { () } else { ctx.args[-1] }
+    } else {
+        let p = ();
+        for w in words.extract(1, words.len() - 2) {
+            if !w.starts_with("-") {
+                p = w;
+            }
         }
-    }
+        p
+    };
     if prev != () && prev.len() <= 3 && prev[0] >= '0' && prev[0] <= '9' { prev } else { () }
 }
 
@@ -404,9 +495,17 @@ fn option_value(words, short, long) {
 // make's targets, from the makefile that `-f` names or the default ones,
 // in the directory `-C` names. Targets that are patterns or special
 // (`.PHONY`) or have variables are left out.
-fn targets(words) {
-    let dir = tilde(option_value(words, "-C", "--directory") ?? ".");
-    let f = option_value(words, "-f", "--file");
+fn opt_last(ctx, words, short, long) {
+    if ctx != () && ctx.opt_values != () {
+        let vals = ctx.opt_values[short] ?? ctx.opt_values[long];
+        return if vals != () && !vals.is_empty() { vals[-1] } else { () };
+    }
+    option_value(words, short, long)
+}
+
+fn targets(words, ctx) {
+    let dir = tilde(opt_last(ctx, words, "-C", "--directory") ?? ".");
+    let f = opt_last(ctx, words, "-f", "--file");
     let files = if f != () {
         [if f.starts_with("/") { tilde(f) } else { dir + "/" + f }]
     } else {
@@ -547,15 +646,9 @@ fn dd(cur) {
         "status" => ["none", "noxfer", "progress"],
         _ => [],
     };
-    // A list: the symbol after the last comma.
-    let comma = rest.index_of(",");
-    let start = eq + 1;
-    while comma >= 0 {
-        start += comma + 1;
-        rest = rest.sub_string(comma + 1);
-        comma = rest.index_of(",");
-    }
-    #{prefix: cur.sub_string(0, start), candidates: values}
+    let r = comma_list(rest, values);
+    r.prefix = cur.sub_string(0, eq + 1) + r.prefix;
+    r
 }
 
 // A TOML key or string without its quotes.
@@ -644,7 +737,19 @@ fn commands(cur) {
     if cur.contains("/") { () } else { sh::commands(cur) }
 }
 
+// Whether `name` is one of the built-in kind names.
+fn is_builtin(name) {
+    name in [
+        "files", "none", "dirs", "users", "groups", "owner", "mode", "signals", "processes", "pids", "hosts",
+        "remote", "manpages", "sections", "targets", "members", "dd", "commands",
+    ]
+}
+
 fn complete(kind, cur, words) {
+    complete(kind, cur, words, #{})
+}
+
+fn complete(kind, cur, words, ctx) {
     if type_of(kind) == "array" {
         return kind;
     }
@@ -652,7 +757,7 @@ fn complete(kind, cur, words) {
     if colon > 0 {
         let m = kind.sub_string(0, colon);
         import m as specs;
-        return specs::kind(kind.sub_string(colon + 1), cur, words);
+        return specs::kind(kind.sub_string(colon + 1), cur, words, ctx);
     }
     switch kind {
         "files" => (),
@@ -667,9 +772,9 @@ fn complete(kind, cur, words) {
         "pids" => processes(false),
         "hosts" => hosts(cur, " "),
         "remote" => remote(cur),
-        "manpages" => man_pages(cur, man_section(words)),
+        "manpages" => man_pages(cur, man_section(words, ctx)),
         "sections" => sections(),
-        "targets" => targets(words),
+        "targets" => targets(words, ctx),
         "members" => members(cur, words),
         "dd" => dd(cur),
         "commands" => commands(cur),

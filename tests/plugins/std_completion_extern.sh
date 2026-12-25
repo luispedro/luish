@@ -85,7 +85,7 @@ fn regions(words) {
     }
     []
 }
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
         "fasta" => fasta(cur),
         "formats" => formats::all(),

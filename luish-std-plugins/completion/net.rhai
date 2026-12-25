@@ -105,7 +105,7 @@ fn sub_spec(name, sub) {
     #{opts: opts, single_dash: true, guess_values: true}
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
         "interfaces" => interfaces(),
         "netns" => netns(),

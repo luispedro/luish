@@ -4,12 +4,6 @@
 
 import "kinds" as kinds;
 
-// The files whose names end with one of the extensions `exts` (without
-// the dot), and directories.
-fn with_ext(cur, exts) {
-    kinds::files_matching(cur, kinds::ending_with(exts.map(|e| "." + e)))
-}
-
 // Programs built with Cobra complete themselves: `PROG __complete ARGS...
 // WORD` prints one candidate per line (then a tab and its description),
 // then a line `:N`, where N is a set of flags (1: an error, 2: no space
@@ -45,7 +39,7 @@ fn cobra(words, i) {
         out.push(c);
     }
     if (flags & 8) != 0 {
-        return with_ext(cur, out.map(|c| c.value));
+        return kinds::with_suffix(cur, out.map(|c| "." + c.value));
     }
     if (flags & 16) != 0 {
         return kinds::dirs(cur);
@@ -86,7 +80,9 @@ fn click(words, i) {
     let cur = words[i];
     // (as fish gives them: the word to complete is in COMP_WORDS only if it isn't empty.)
     let line = sh::quote(words.extract(0, if cur == "" { i } else { i + 1 })) + (if cur == "" { " " } else { "" });
-    let r = sh::capture(["env", envvar + "=fish_complete", "COMP_WORDS=" + line, "COMP_CWORD=" + cur, words[0]]);
+    let env = #{COMP_WORDS: line, COMP_CWORD: cur};
+    env[envvar] = "fish_complete";
+    let r = sh::capture([words[0]], #{env: env});
     if r.status != 0 {
         return ();
     }
@@ -161,7 +157,7 @@ fn plain(desc) {
 // `filenames`, or `attrs` for attribute paths, which go on), then one
 // candidate per line, with a tab and its description.
 fn nix(words, i) {
-    let r = sh::capture(["env", `NIX_GET_COMPLETIONS=${i}`, words[0]] + words.extract(1, i));
+    let r = sh::capture([words[0]] + words.extract(1, i), #{env: #{NIX_GET_COMPLETIONS: `${i}`}});
     let lines = r.out.split("\n");
     if lines.is_empty() || lines[0] == "" {
         return ();

@@ -8,21 +8,21 @@ fn when() {
     ["always", "auto", "never"]
 }
 
-// Directories, and the files whose names end with one of `exts`.
-fn with_ext(cur, exts) {
-    kinds::files_matching(cur, kinds::ending_with(exts))
-}
-
 // The files in the zip archive of an unzip command line (its first
-// argument), one directory at a time.
-fn zip_members(cur, words) {
-    let archive = ();
-    for w in words.extract(1, words.len() - 2) {
-        if !w.starts_with("-") {
-            archive = w;
-            break;
+// positional argument), one directory at a time.
+fn zip_members(cur, words, ctx) {
+    let archive = if ctx != () && ctx.args != () {
+        if ctx.args.is_empty() { () } else { ctx.args[0] }
+    } else {
+        let a = ();
+        for w in words.extract(1, words.len() - 2) {
+            if !w.starts_with("-") {
+                a = w;
+                break;
+            }
         }
-    }
+        a
+    };
     if archive == () {
         return ();
     }
@@ -77,14 +77,14 @@ fn rg_types() {
     out
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
-        "gz" => with_ext(cur, [".gz", ".tgz", ".z", ".Z"]),
-        "xz" => with_ext(cur, [".xz", ".txz", ".lzma", ".tlz"]),
-        "zst" => with_ext(cur, [".zst", ".tzst"]),
-        "bz2" => with_ext(cur, [".bz2", ".tbz", ".tbz2"]),
-        "zip" => with_ext(cur, [".zip", ".jar", ".whl", ".ZIP"]),
-        "zip_members" => zip_members(cur, words),
+        "gz" => kinds::with_suffix(cur, [".gz", ".tgz", ".z", ".Z"]),
+        "xz" => kinds::with_suffix(cur, [".xz", ".txz", ".lzma", ".tlz"]),
+        "zst" => kinds::with_suffix(cur, [".zst", ".tzst"]),
+        "bz2" => kinds::with_suffix(cur, [".bz2", ".tbz", ".tbz2"]),
+        "zip" => kinds::with_suffix(cur, [".zip", ".jar", ".whl", ".ZIP"]),
+        "zip_members" => zip_members(cur, words, ctx),
         "fstypes" => fstypes(),
         "rg_types" => rg_types(),
         _ => throw `unknown kind: ${name}`,

@@ -3,11 +3,10 @@
 //
 // The fields of a spec, the format of its option tables and the kinds are
 // documented in docs/extensions.md ("Reusing std's completion engine"), as
-// other plugins use them (with `import "@std/completion/lib"`): new fields
-// and kinds can be added, but those there must keep their meaning. Two
-// fields are internal: `line`, the whole command line (for the kinds of a
-// subcommand, whose `words` start at its name), and `hide`, the options
-// that are valid in a mode but not offered.
+// other plugins use them (with `import "@std/completion/lib"`). Internal
+// fields carried across recursion: `line` (the whole command line), `hide`
+// (mode options that are valid but not offered), `parent_values` (inherited
+// value maps, most-specific first), `parent_given` and `parent_opt_values`.
 
 import "kinds" as kinds;
 
@@ -146,21 +145,6 @@ fn note(desc, key) {
     [d, v]
 }
 
-// The output of `-h` of the command `path` (a program and its
-// subcommands, separated by spaces), which clap doesn't wrap with
-// COLUMNS=400, or "" if a word of it doesn't look like the name of a
-// command (the words come from the command line). It is kept for a few
-// minutes, so that each Tab doesn't run the program again.
-fn help_of(path) {
-    let words = path.split(" ");
-    for w in words {
-        if w == "" || w.starts_with("-") || sh::matches("*[!A-Za-z0-9._-]*", w) {
-            return "";
-        }
-    }
-    sh::capture_cached(300, ["env", "COLUMNS=400"] + words + ["-h"]).out
-}
-
 // A spec from the `--help` output of a program, in the style of clap or
 // GNU: the lines that start with `-` (after spaces) are its options, and
 // those of a section whose heading has `command` in it are its
@@ -234,18 +218,34 @@ fn option(t, name) {
     if k == () { () } else { t.opts[k] }
 }
 
+// Look up the value kind for option `o`: check `spec.values` across all of
+// `o.names` first, then fall back to inherited `parent_values` layers in
+// specificity order so a subcommand's long-option override isn't shadowed
+// by a parent's short-option entry.
+fn lookup_value(spec, o) {
+    let values = spec.values ?? #{};
+    for n in o.names {
+        let v = values[n];
+        if v != () {
+            return v;
+        }
+    }
+    for layer in spec.parent_values ?? [] {
+        for n in o.names {
+            let v = layer[n];
+            if v != () {
+                return v;
+            }
+        }
+    }
+    ()
+}
+
 // What a value of the option `o` completes to, after `prefix` (such as
 // `--color=`), which the word starts with. `line` is the command line
 // (from the command, for a subcommand).
-fn value(spec, o, line, cur, prefix) {
-    let v = ();
-    let values = spec.values ?? #{};
-    for n in o.names {
-        v = values[n];
-        if v != () {
-            break;
-        }
-    }
+fn value(spec, o, line, cur, prefix, ctx) {
+    let v = lookup_value(spec, o);
     if v == () && spec.guess_values == true {
         let n = o.argname.to_upper();
         v = if n.contains("FILE") || n.contains("PATH") {
@@ -257,7 +257,7 @@ fn value(spec, o, line, cur, prefix) {
         };
     }
     let rest = cur.sub_string(prefix.len());
-    let r = kinds::complete(v ?? "files", rest, line);
+    let r = kinds::complete(v ?? "files", rest, line, ctx);
     if prefix == "" {
         return r;
     }
@@ -276,7 +276,7 @@ fn value(spec, o, line, cur, prefix) {
 
 // A word of short options, such as `-la`: the options that can follow, or
 // the value of the last one that takes a value (`-n5`, `-fFILE`).
-fn bundle(spec, t, line, cur) {
+fn bundle(spec, t, line, cur, ctx) {
     let seen = [];
     let k = 1;
     for c in cur.sub_string(1).chars() {
@@ -286,7 +286,7 @@ fn bundle(spec, t, line, cur) {
         }
         k += 1;
         if o.arg {
-            return if k == cur.len() { [cur] } else { value(spec, o, line, cur, cur.sub_string(0, k)) };
+            return if k == cur.len() { [cur] } else { value(spec, o, line, cur, cur.sub_string(0, k), ctx) };
         }
         seen += o.names;
     }
@@ -316,16 +316,43 @@ fn arg_kinds(spec, given) {
     spec.args ?? ["files"]
 }
 
+// Record an option's value under all of its names in `opt_values`.
+fn record_opt_val(opt_values, names, val) {
+    for n in names {
+        if opt_values[n] == () {
+            opt_values[n] = [val];
+        } else {
+            opt_values[n].push(val);
+        }
+    }
+    opt_values
+}
+
+// Merge two `opt_values` maps (name -> array of values), preserving order.
+fn merge_opt_values(base, extra) {
+    let out = base;
+    for k in extra.keys() {
+        if out[k] == () {
+            out[k] = extra[k];
+        } else {
+            out[k] += extra[k];
+        }
+    }
+    out
+}
+
 // Where the word `words[i]` is: the option whose value it is (or ()),
-// whether it comes after `--`, the number of arguments before it that
-// aren't options, the names of the options given before it, and for a
-// command with subcommands (`stop`), the index of the subcommand (or ()).
-// The words that start with one of `skip` are left out.
+// whether it comes after `--`, the number and list of positional arguments
+// before it, the names of the options given before it, the values given to
+// options (by option name), and for a command with subcommands (`stop`),
+// the index of the subcommand (or ()). The words that start with one of
+// `skip` are left out.
 fn scan(t, words, i, sd, stop, skip) {
-    let s = #{expect: (), ended: false, pos: 0, given: [], cmd: ()};
+    let s = #{expect: (), ended: false, pos: 0, args: [], given: [], opt_values: #{}, cmd: ()};
     for j in 1..i {
         let w = words[j];
         if s.expect != () {
+            s.opt_values = record_opt_val(s.opt_values, s.expect.names, w);
             s.expect = ();
         } else if skip.some(|p| w.starts_with(p)) {
             continue;
@@ -335,6 +362,7 @@ fn scan(t, words, i, sd, stop, skip) {
                 break;
             }
             s.pos += 1;
+            s.args.push(w);
         } else if w == "--" {
             s.ended = true;
         } else if w.starts_with("--") || sd || option(t, w) != () {
@@ -342,7 +370,9 @@ fn scan(t, words, i, sd, stop, skip) {
             let o = option(t, if eq < 0 { w } else { w.sub_string(0, eq) });
             if o != () {
                 s.given += o.names;
-                if o.arg && !o.optional && eq < 0 {
+                if eq >= 0 {
+                    s.opt_values = record_opt_val(s.opt_values, o.names, w.sub_string(eq + 1));
+                } else if o.arg && !o.optional {
                     s.expect = o;
                 }
             }
@@ -358,6 +388,8 @@ fn scan(t, words, i, sd, stop, skip) {
                 if o.arg {
                     if k == w.len() {
                         s.expect = o;
+                    } else {
+                        s.opt_values = record_opt_val(s.opt_values, o.names, w.sub_string(k));
                     }
                     break;
                 }
@@ -368,15 +400,21 @@ fn scan(t, words, i, sd, stop, skip) {
 }
 
 // The spec `child` (of a subcommand or a mode) with what it gets from its
-// command `parent`: the common options, the values of options and
-// `single_dash`.
+// command `parent`: the common options, inherited value layers, and flags/args.
 fn inherit(parent, child) {
     let c = child;
     c.common = (child.common ?? "") + "\n" + (parent.common ?? "");
-    let v = parent.values ?? #{};
-    v.mixin(child.values ?? #{});
-    c.values = v;
-    for f in ["single_dash", "strict_eq", "guess_values"] {
+    let layers = [];
+    if parent.values != () {
+        layers.push(parent.values);
+    }
+    if parent.parent_values != () {
+        layers += parent.parent_values;
+    }
+    if !layers.is_empty() {
+        c.parent_values = layers;
+    }
+    for f in ["single_dash", "strict_eq", "guess_values", "args", "help_subcommand"] {
         if c[f] == () {
             c[f] = parent[f];
         }
@@ -394,6 +432,10 @@ fn subcommand(spec, name) {
         }
     }
     let sub = subs[name];
+    if sub == () && spec.help_subcommand == true && name == "help" {
+        let cmds = parse_commands(spec.commands).map(|c| #{value: c.names[0], desc: c.desc});
+        sub = #{args: [cmds, "none"]};
+    }
     if sub == () && spec.sub_spec != () {
         let colon = spec.sub_spec.index_of(":");
         let m = spec.sub_spec.sub_string(0, colon);
@@ -416,7 +458,12 @@ fn complete(spec, words, i) {
     let skip = spec.skip ?? #{};
     for p in skip.keys() {
         if cur.starts_with(p) {
-            let r = kinds::complete(skip[p], cur.sub_string(p.len()), line);
+            let ctx = #{
+                args: [],
+                given: spec.parent_given ?? [],
+                opt_values: spec.parent_opt_values ?? #{},
+            };
+            let r = kinds::complete(skip[p], cur.sub_string(p.len()), line, ctx);
             return if type_of(r) == "map" { r.prefix = p + r.prefix; r } else { #{prefix: p, candidates: r} };
         }
     }
@@ -444,6 +491,8 @@ fn complete(spec, words, i) {
                 let m = inherit(spec, m);
                 m.common += "\n" + (spec.opts ?? "");
                 m.line = spec.line;
+                m.parent_given = spec.parent_given;
+                m.parent_opt_values = spec.parent_opt_values;
                 m.hide = spec.modes.keys();
                 return complete(m, words, i);
             }
@@ -452,10 +501,17 @@ fn complete(spec, words, i) {
     if s.cmd != () {
         let sub = subcommand(spec, words[s.cmd]);
         sub.line = line;
+        sub.parent_given = (spec.parent_given ?? []) + s.given;
+        sub.parent_opt_values = merge_opt_values(spec.parent_opt_values ?? #{}, s.opt_values);
         return complete(sub, words.extract(s.cmd), i - s.cmd);
     }
+    let ctx = #{
+        args: s.args,
+        given: (spec.parent_given ?? []) + s.given,
+        opt_values: merge_opt_values(spec.parent_opt_values ?? #{}, s.opt_values),
+    };
     if s.expect != () {
-        return value(spec, s.expect, line, cur, "");
+        return value(spec, s.expect, line, cur, "", ctx);
     }
     // (A word `-` alone is an argument, standard input, for a command
     // without options.)
@@ -466,7 +522,7 @@ fn complete(spec, words, i) {
             return if cur.len() <= 2 || option(t, cur) != () {
                 options(t, cur, sd, strict)
             } else {
-                bundle(spec, t, line, cur)
+                bundle(spec, t, line, cur, ctx)
             };
         }
         let eq = cur.index_of("=");
@@ -477,11 +533,86 @@ fn complete(spec, words, i) {
         if o == () || !(o.arg || o.optional) {
             return [];
         }
-        return value(spec, o, line, cur, cur.sub_string(0, eq + 1));
+        return value(spec, o, line, cur, cur.sub_string(0, eq + 1), ctx);
     }
     if spec.commands != () && !s.ended {
         return parse_commands(spec.commands).map(|c| #{value: c.names[0], desc: c.desc});
     }
     let a = arg_kinds(spec, s.given);
-    kinds::complete(a[if s.pos < a.len() { s.pos } else { a.len() - 1 }], cur, line)
+    kinds::complete(a[if s.pos < a.len() { s.pos } else { a.len() - 1 }], cur, line, ctx)
+}
+
+fn check_kind(k, where_desc, prefix, out) {
+    if type_of(k) == "string" && !k.contains(":") && !kinds::is_builtin(k) {
+        out.push(`${prefix}unknown kind "${k}" in ${where_desc}`);
+    }
+    out
+}
+
+fn check_spec_at(spec, prefix) {
+    let out = [];
+    let t = parse((spec.opts ?? "") + "\n" + (spec.common ?? ""));
+    let own_values = spec.values ?? #{};
+    for o in t.opts {
+        let matched = o.names.filter(|n| own_values.contains(n));
+        if matched.len() > 1 {
+            let joined = matched.reduce(|a, b| if a == "" { b } else { a + ", " + b }, "");
+            out.push(`${prefix}option ${o.names[0]} has multiple entries in values (${joined})`);
+        }
+        if (o.arg || o.optional) && spec.guess_values != true && lookup_value(spec, o) == () {
+            out.push(`${prefix}value-taking option ${o.names[0]} is missing from values`);
+        }
+    }
+    for k in own_values.keys() {
+        if spec.commands == () && spec.modes == () && t.index[k] == () {
+            out.push(`${prefix}values key "${k}" does not match any option`);
+        }
+        out = check_kind(own_values[k], `values["${k}"]`, prefix, out);
+    }
+    for k in (spec.args_if ?? #{}).keys() {
+        if t.index[k] == () {
+            out.push(`${prefix}args_if key "${k}" does not match any option`);
+        }
+        for a in spec.args_if[k] {
+            out = check_kind(a, `args_if["${k}"]`, prefix, out);
+        }
+    }
+    for a in spec.args ?? [] {
+        out = check_kind(a, "args", prefix, out);
+    }
+    for p in (spec.skip ?? #{}).keys() {
+        out = check_kind(spec.skip[p], `skip["${p}"]`, prefix, out);
+    }
+    if spec.subs != () {
+        if spec.commands == () {
+            out.push(`${prefix}subs given without commands`);
+        } else {
+            let primaries = parse_commands(spec.commands).map(|c| c.names[0]);
+            for k in spec.subs.keys() {
+                if !(k in primaries) {
+                    out.push(`${prefix}subs key "${k}" is not a primary command in commands`);
+                }
+            }
+        }
+        for k in spec.subs.keys() {
+            out += check_spec_at(inherit(spec, spec.subs[k]), prefix + k + ": ");
+        }
+    }
+    if spec.modes != () {
+        for k in spec.modes.keys() {
+            if t.index[k] == () {
+                out.push(`${prefix}mode key "${k}" does not match any option`);
+            }
+            let m = inherit(spec, spec.modes[k]);
+            m.common += "\n" + (spec.opts ?? "");
+            out += check_spec_at(m, prefix + k + ": ");
+        }
+    }
+    out
+}
+
+// Validate a spec statically (recursing into `subs` and `modes`) and return
+// an array of warning messages (empty when clean).
+fn check_spec(spec) {
+    check_spec_at(spec, "")
 }

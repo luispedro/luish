@@ -5,17 +5,20 @@
 import "kinds" as kinds;
 
 // Whether the command line manages the user's services (`--user`).
-fn user_mode(words) {
-    words.extract(1, words.len() - 2).some(|w| w == "--user")
+fn user_mode(words, ctx) {
+    if ctx != () && ctx.given != () {
+        "--user" in ctx.given
+    } else {
+        words.extract(1, words.len() - 2).some(|w| w == "--user")
+    }
 }
 
 // The directories of unit files.
 fn unit_dirs(user) {
     if user {
-        let h = kinds::home();
         [
-            h + "/.config/systemd/user", "/etc/systemd/user", "/run/systemd/user",
-            h + "/.local/share/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user",
+            kinds::xdg_config() + "/systemd/user", "/etc/systemd/user", "/run/systemd/user",
+            kinds::xdg_data() + "/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user",
         ]
     } else {
         [
@@ -27,8 +30,8 @@ fn unit_dirs(user) {
 
 // Units: those loaded (with their descriptions), and unless `loaded`,
 // those with unit files. Devices only for a word that starts like one.
-fn units(cur, words, loaded, suffix) {
-    let user = user_mode(words);
+fn units(cur, words, ctx, loaded, suffix) {
+    let user = user_mode(words, ctx);
     let devices = cur.starts_with("dev-") || cur.starts_with("sys-");
     let out = [];
     let seen = #{};
@@ -67,8 +70,8 @@ fn units(cur, words, loaded, suffix) {
 }
 
 // The variables of the manager's environment.
-fn manager_env(words) {
-    let user = if user_mode(words) { ["--user"] } else { [] };
+fn manager_env(words, ctx) {
+    let user = if user_mode(words, ctx) { ["--user"] } else { [] };
     let r = sh::capture(["systemctl"] + user + ["show-environment"]);
     r.out.split("\n").filter(|l| l.contains("=")).map(|l| l.sub_string(0, l.index_of("=")))
 }
@@ -105,16 +108,8 @@ fn mount_options(cur) {
         "nosuid", "silent", "loud", "owner", "remount", "ro", "rw", "sync", "user", "nouser", "users", "uid=",
         "gid=", "umask=", "fmask=", "dmask=", "loop", "X-mount.mkdir",
     ];
-    let comma = -1;
-    let k = 0;
-    for c in cur.chars() {
-        if c == ',' {
-            comma = k;
-        }
-        k += 1;
-    }
     let out = opts.map(|o| if o.ends_with("=") { #{value: o, suffix: ""} } else { o });
-    #{prefix: cur.sub_string(0, comma + 1), candidates: out}
+    kinds::comma_list(cur, out)
 }
 
 // The sessions of the tmux server, for `-t` (and windows after `SESSION:`).
@@ -177,14 +172,7 @@ fn ps_fields() {
 
 // ps's fields, after the last comma (and a `-` for --sort).
 fn fields(cur, list) {
-    let comma = -1;
-    let k = 0;
-    for c in cur.chars() {
-        if c == ',' {
-            comma = k;
-        }
-        k += 1;
-    }
+    let comma = cur.last_index_of(",");
     let p = cur.sub_string(0, comma + 1);
     let rest = cur.sub_string(comma + 1);
     if rest.starts_with("-") || rest.starts_with("+") {
@@ -193,12 +181,12 @@ fn fields(cur, list) {
     #{prefix: p, candidates: list}
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
-        "units" => units(cur, words, false, ""),
-        "loaded" => units(cur, words, true, ""),
-        "targets" => units(cur, words, false, ".target"),
-        "manager_env" => manager_env(words),
+        "units" => units(cur, words, ctx, false, ""),
+        "loaded" => units(cur, words, ctx, true, ""),
+        "targets" => units(cur, words, ctx, false, ".target"),
+        "manager_env" => manager_env(words, ctx),
         "sessions" => sessions(),
         "seats" => seats(),
         "mounts" => mounts(),

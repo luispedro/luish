@@ -624,11 +624,12 @@ A spec has these fields, all optional:
 |---|---|
 | `opts` | The options, as a table in the style of `--help` (see below). |
 | `values` | What the values of options complete to, by one of the option's names: a kind or an array of candidates. By default, filenames. |
-| `args` | The kinds of the arguments that aren't options, in order; the last one repeats. By default, `["files"]`. |
+| `args` | The kinds of the arguments that aren't options, in order; the last one repeats. By default, `["files"]`. Inherited by subcommands and modes unless they set their own. |
 | `args_if` | The `args` to use instead when an option is given, by one of the option's names (such as `grep -e PATTERN`, after which the first argument is a file). |
 | `commands` | The subcommands (`cargo build`), as a table like `opts`: one line per subcommand, with its names (`build, b`), two spaces and its description. The first word that isn't an option is the subcommand, and the rest of the line is completed with its spec. |
-| `subs` | The specs of the subcommands, by their first name (by default, a spec with no options and files as arguments). |
+| `subs` | The specs of the subcommands, by their first name (by default, a spec with no options and the parent's `args` or files). |
 | `sub_spec` | For the subcommands not in `subs`: `MODULE:NAME`, for `MODULE::sub_spec(NAME, SUBCOMMAND)`, which gives the spec of a subcommand (or `()`) when it is needed (from its `--help`, for instance). |
+| `help_subcommand` | True when the command has a `help` subcommand whose first argument is another subcommand name (unless `subs["help"]` overrides it). Inherited by subcommands that also have `commands`. |
 | `common` | Options that are also valid after the subcommand, in any subcommand (and in theirs), as a table like `opts`. |
 | `modes` | Specs by the name of an option that chooses an operation (`pacman -S`): once it is given, the line is completed with its spec, whose options are added to the command's. |
 | `single_dash` | True for a command whose long options start with a single `-` and can't be combined (`find -name`, `gcc -Wall`). An option written `-name=ARG` takes its value after `=`, and `-name ARG` as the next word. |
@@ -636,7 +637,9 @@ A spec has these fields, all optional:
 | `guess_values` | True to complete the values of the options that have none in `values` by the name of their argument: filenames for a name with `FILE` or `PATH` in it (in any case), directories for one with `DIR`, and nothing otherwise (rather than filenames). |
 | `skip` | Prefixes of words that are neither options nor arguments, such as `+` for `cargo +nightly`, with the kinds they complete to (after the prefix). |
 
-The `values` of a command are also those of its subcommands and modes, unless they have their own.
+The `values` of a command are also those of its subcommands and modes, unless they have their own. A subcommand's own `values` always take precedence over its parent's regardless of whether the parent keyed an option by its short name (`-i`) and the subcommand overrode it by its long name (`--input`).
+
+`lib::check_spec(spec)` statically validates a spec (recursing into `subs` and `modes`) and returns an array of warning strings (empty when clean), flagging unmapped value-taking options (unless `guess_values` is true), duplicate alias keys in `values`, dead `values`/`args_if`/`subs`/`modes` keys, and unknown built-in kind names.
 
 An options table has one line per option: its names (`-a, --all`), then at least two spaces and its description.
 `--name=ARG`, `--name ARG`, `--name <ARG>` or `-n ARG` means that the option takes a value (with all its names), and
@@ -672,23 +675,39 @@ A kind says what a value or an argument completes to:
 | `members` | the files in the archive of `tar -f ARCHIVE` |
 | `dd` | dd's operands (`if=FILE`, `bs=BYTES`, `conv=CONVS` ...) and their values |
 | `commands` | the commands in `PATH` |
-| `MODULE:NAME` | `MODULE::kind(NAME, cur, words)` |
+| `MODULE:NAME` | `MODULE::kind(NAME, cur, words, ctx)` |
 
 An array is its own candidates.
 
-For a kind of files by name, std's `kinds` module (`import "@std/completion/kinds" as kinds;`) has
-`kinds::files_matching(cur, pattern)`: the files of the directory of `cur` that the shell pattern `pattern` matches,
-and the directories, as the `files` kind gives them (files that start with `.` only after a `.`).
-`kinds::ending_with(suffixes)` makes such a pattern from an array of suffixes:
-`kinds::files_matching(cur, kinds::ending_with([".fa", ".fasta"]))`.
-They list the directory with `sh::glob` (above).
+Std's `kinds` module (`import "@std/completion/kinds" as kinds;`) provides reusable helpers for writing custom kinds:
+
+| Helper | Description |
+|---|---|
+| `kinds::files_matching(cur, pattern)`, `kinds::ending_with(suffixes)` | Files in the directory of `cur` matching `pattern` (plus directories), using `sh::glob`. |
+| `kinds::with_suffix(cur, suffixes)`, `kinds::with_suffix(cur, suffixes, skip)` | Shorthand for `files_matching(cur, ending_with(suffixes))`, optionally excluding directory names in `skip` (e.g. `["__pycache__"]`). |
+| `kinds::compressed(suffixes)` | Expands `suffixes` with `.gz`, `.bz2`, `.xz`, and `.zst`. |
+| `kinds::with_words(listing, words)` | Appends keyword candidates (`"word"`, `["word", "desc"]`, or candidate maps) to a file listing when `listing.prefix == ""`, deduplicating existing entries. |
+| `kinds::sep_list(cur, sep, candidates)`, `kinds::comma_list(cur, candidates)` | Completes the item after the last `sep` (or `,`) in `cur`, excluding items already present before it. |
+| `kinds::home()`, `kinds::tilde(p)`, `kinds::xdg_config()`, `kinds::xdg_data()`, `kinds::xdg_cache()` | Home, leading-`~` expansion, and XDG base directories (ignoring empty or relative `XDG_*` values). |
+| `kinds::is_name(s)` | True if `s` is non-empty, doesn't start with `-`, and contains only `[A-Za-z0-9._-]`. |
+| `kinds::opt_last(ctx, words, short, long)` | The last value passed to an option, from `ctx.opt_values` (falling back to scanning `words`). |
+
+For commands whose `--help` or `-h` output is regular enough to parse dynamically, `@std/completion/help` (`import "@std/completion/help" as help;`) provides:
+
+- `help::text(path)` / `help::text(path, how)`: runs `path` (space-separated command and subcommands, validated with `kinds::is_name`) with `COLUMNS=400`, cached for 300 s. `how` is an optional map with `flag` (default `"-h"`), `stderr`, `timeout` (default `3`), `sub_spec`, and `help_command`.
+- `help::commands(text)`: extracts indented `NAME DESCRIPTION` command lines under any heading as a `commands` table, returning `()` if none are found.
+- `help::spec(path)` / `help::spec(path, how)`: builds a spec with `lib::help_spec`, `guess_values: true`, and `sub_spec` / `help_subcommand` from `how`.
+- `help::sub(path, word)` / `help::sub(path, word, how)`: builds a subcommand's spec from its help, or `()` if it has neither options nor subcommands.
 
 A plugin's own kinds and subcommand specs are functions of its modules, named `@SOURCE/PLUGIN/MODULE:NAME` (or by
 the module's absolute path, without `.rhai`: `sh::plugin_dir() + "/kinds:NAME"`, which doesn't depend on the name
 the user gives the source; a
-`MODULE:NAME` without `@` is one of std's own modules). `MODULE::kind(NAME, cur, words)` completes the word `cur` (the
-value, without an option before it) of the command line `words`, which starts with the command even in a
-subcommand, and returns what a completer returns: candidates, a map with a `prefix`, or `()` for filenames.
+`MODULE:NAME` without `@` is one of std's own modules). `MODULE::kind(NAME, cur, words, ctx)` completes the word `cur` (the
+value, without an option before it) of the command line `words` (which starts with the command even in a
+subcommand), with `ctx` holding the engine's parsed scan of the words before the cursor (`ctx.args`, the current
+command or subcommand's positional words; `ctx.given`, all option names given including parent options; and
+`ctx.opt_values`, a map from option name to arrays of values given). It returns what a completer returns: candidates, a
+map with a `prefix`, or `()` for filenames.
 `MODULE::sub_spec(NAME, SUBCOMMAND)` returns the spec of a subcommand, or `()`. A module can use its own functions
 and import its neighbours in these functions, as anywhere else.
 
@@ -762,29 +781,11 @@ fn sub_spec(name, sub) {
 
 ```rhai
 // bio/kinds.rhai
-// The files in the directory of `cur` whose names end in one of `suffixes`,
-// and the directories.
-fn with_suffix(cur, suffixes) {
-    let parts = cur.split_rev("/", 2);   // ["name", "dir"] or ["name"]
-    let name = parts[0];
-    let dir = if parts.len() == 2 { parts[1] + "/" } else { "" };
-    let out = [];
-    for n in fs::list_dir(if dir == "" { "." } else { dir }) ?? [] {
-        if n.starts_with(".") && !name.starts_with(".") {
-            continue;
-        }
-        if fs::is_dir(dir + n) {
-            out.push(#{value: dir + n + "/", suffix: ""});
-        } else if suffixes.some(|s| n.ends_with(s)) {
-            out.push(dir + n);
-        }
-    }
-    out
-}
+import "@std/completion/kinds" as kinds;
 
 // The names of the sequences of the FASTA file before, from its index.
-fn regions(words) {
-    for w in words {
+fn regions(ctx) {
+    for w in ctx.args {
         if w.ends_with(".fa") || w.ends_with(".fasta") {
             let fai = fs::read_file(w + ".fai") ?? "";
             return fai.split("\n").filter(|l| l != "").map(|l| l.split("\t")[0]);
@@ -793,11 +794,11 @@ fn regions(words) {
     []
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
-        "fasta" => with_suffix(cur, [".fa", ".fasta", ".fa.gz", ".fasta.gz"]),
-        "alignments" => with_suffix(cur, [".sam", ".bam", ".cram"]),
-        "regions" => regions(words),
+        "fasta" => kinds::with_suffix(cur, kinds::compressed([".fa", ".fasta"])),
+        "alignments" => kinds::with_suffix(cur, [".sam", ".bam", ".cram"]),
+        "regions" => regions(ctx),
         _ => throw `unknown kind: ${name}`,
     }
 }

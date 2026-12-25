@@ -1,4 +1,5 @@
 Unreleased
+    * std.completion: add `@std/completion/help`, kind combinators (`with_suffix`, `compressed`, `with_words`, `sep_list`/`comma_list`, `xdg_*`, `is_name`), `help_subcommand`, inherited `args`, layered `values` lookup, `ctx` for custom kinds, and `lib::check_spec`
     * Plugins: add `sh::env_or`, `s.last_index_of`, and `s.utf8_len` for Rhai extensions
     * Plugins: add `fs::mktemp`, `fs::write_file`, and `fs::remove` for Rhai extensions
     * Plugins: accept options map (`timeout`, `env`, `stderr`) in `sh::capture` and `sh::capture_cached`

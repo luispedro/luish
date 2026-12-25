@@ -126,7 +126,7 @@ fn flatpak_remotes() {
     lines(["flatpak", "remotes", "--columns=name"])
 }
 
-fn kind(name, cur, words) {
+fn kind(name, cur, words, ctx) {
     switch name {
         "apt" => apt_available(cur),
         "deb_installed" => deb_installed(),
