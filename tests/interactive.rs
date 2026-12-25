@@ -378,6 +378,22 @@ impl Pty {
         }
     }
 
+    /// Waits for the child to exit and returns the raw `waitpid` status without
+    /// closing the pty master (so callers can inspect terminal modes).
+    fn wait_raw_status(&mut self) -> i32 {
+        let start = Instant::now();
+        loop {
+            let mut status = 0;
+            // SAFETY: waiting for our own child.
+            if unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) } == self.pid {
+                self.pid = -1;
+                return status;
+            }
+            assert!(start.elapsed() < TIMEOUT, "timed out waiting for child to exit");
+            self.read_some(Duration::from_millis(10));
+        }
+    }
+
     /// Waits for the shell to exit and returns its exit status.
     fn exit_status(&mut self) -> i32 {
         let start = Instant::now();
@@ -1458,6 +1474,10 @@ fn notify_plugin() {
     sh.expect("> ");
     sh.send("then :; fi\n");
     sh.expect("\x1b]777;notify;Done;if : then :; fi (0 s)\x07");
+    sh.expect("$ ");
+    // C1 control characters (like U+009C ST) are stripped from OSC 777 text.
+    sh.send("echo ok # a\u{009c}b\n");
+    sh.expect("\nok\n\x1b]777;notify;Done;echo ok # ab (0 s)\x07");
     sh.expect("$ ");
     // None for a command quicker than that.
     sh.send("LUISH_NOTIFY_AFTER=100\n");
@@ -3251,4 +3271,24 @@ fn auto_update_plugins() {
     sh.expect("$ ");
     sh.send("exit\n");
     assert_eq!(sh.exit_status(), 0);
+}
+
+#[test]
+fn remote_sigterm_restores_termios() {
+    let mut sh = Pty::spawn_remote("remote-sigterm", "dumb");
+    sh.expect("$ ");
+    sh.send("sleep 30\n");
+    sh.wait_for_remote_procs(&["sleep"]);
+    // While the remote command runs, the client keeps the local terminal raw.
+    sh.wait_for_lflag(libc::ICANON, false);
+    // SAFETY: sending SIGTERM to the test's own client child process.
+    unsafe { libc::kill(sh.pid, libc::SIGTERM) };
+    let status = sh.wait_raw_status();
+    assert!(
+        libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGTERM,
+        "{status:#x}"
+    );
+    // The signal handler must have restored cooked modes before dying.
+    sh.wait_for_lflag(libc::ICANON, true);
+    sh.wait_for_lflag(libc::ECHO, true);
 }
