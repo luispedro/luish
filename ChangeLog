@@ -1,4 +1,5 @@
 Unreleased
+    * Startup cache: lock and merge concurrent cache writes instead of overwriting entries from parallel shell startups
     * Plugins: apply execution time budgets to interactive hooks and enforce deadlines across blocking sh::capture/sh::capture_sh/vcs calls
     * Terminal integration: sanitize C0/C1 control characters in OSC 8 file links, file URLs, and std/notify OSC 777 notifications
     * Plugins: re-read config.toml after `plugin add` confirmation to preserve concurrent edits, and key git plugin directories by SHA-256

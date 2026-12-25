@@ -134,6 +134,8 @@ struct Entry {
     changes: Vec<u8>,
     /// Used or built by this shell (not saved).
     seen: bool,
+    /// Built or updated by this shell (not saved).
+    built: bool,
 }
 
 /// A cache file: the build of luish that wrote it, the directory it was
@@ -260,6 +262,7 @@ impl Cache {
                     status: 0,
                     changes: Vec::new(),
                     seen: false,
+                    built: false,
                 }),
                 (b'K', Some(e)) => e.key = value.to_vec(),
                 (b'T', Some(e)) => e.time = number(value)?,
@@ -432,6 +435,9 @@ pub struct Run {
     path: Option<Vec<u8>>,
     /// Whether an entry was added or removed.
     changed: bool,
+    /// `(id, key)` pairs explicitly pruned during this run, so merging with a
+    /// concurrently updated on-disk cache still drops them.
+    pruned: Vec<(Vec<u8>, Vec<u8>)>,
     /// The ids and keys of the entries so far.
     chain: FastHasher,
     /// The startup file that is running, for the ids of its blocks.
@@ -451,6 +457,7 @@ impl Run {
             cache,
             path,
             changed: false,
+            pruned: Vec::new(),
             chain: FastHasher::default(),
             file: Vec::new(),
             check,
@@ -479,6 +486,7 @@ impl Run {
 
     fn store(&mut self, mut e: Entry) {
         e.seen = true;
+        e.built = true;
         self.cache.store(e);
         self.changed = true;
     }
@@ -645,6 +653,7 @@ fn new_entry(id: Vec<u8>, key: Vec<u8>, deps: Vec<Dep>, changes: Vec<u8>) -> Ent
         status: 0,
         changes,
         seen: true,
+        built: true,
     }
 }
 
@@ -790,17 +799,24 @@ pub fn run(sh: &mut Shell, dir: &[u8], name: &[u8], config: Option<&[u8]>) {
     // Entries for files that are gone, or for blocks no shell has used in a
     // while; without `startup.auto_cache`, all but those for blocks.
     let now = sys::now();
-    let before = run.cache.entries.len();
+    let mut pruned = Vec::new();
     run.cache.entries.retain(|e| {
-        e.seen
+        let keep = e.seen
             || match e.id.strip_prefix(b"file ") {
                 _ if e.id.starts_with(b"block ") => now - e.time < MAX_AGE,
                 _ if !auto => false,
                 Some(f) => files.iter().any(|(name, _)| name == f),
                 None => true,
-            }
+            };
+        if !keep {
+            pruned.push((e.id.clone(), e.key.clone()));
+        }
+        keep
     });
-    run.changed |= run.cache.entries.len() != before;
+    if !pruned.is_empty() {
+        run.pruned.extend(pruned);
+        run.changed = true;
+    }
     save(sh, &mut run, name);
 }
 
@@ -848,27 +864,98 @@ pub fn finish_startup(sh: &mut Shell, mut run: Run) {
         check_child(sh, run); // exits
     }
     let now = sys::now();
-    let before = run.cache.entries.len();
-    run.cache.entries.retain(|e| e.seen || now - e.time < MAX_AGE);
-    run.changed |= run.cache.entries.len() != before;
+    let mut pruned = Vec::new();
+    run.cache.entries.retain(|e| {
+        let keep = e.seen || now - e.time < MAX_AGE;
+        if !keep {
+            pruned.push((e.id.clone(), e.key.clone()));
+        }
+        keep
+    });
+    if !pruned.is_empty() {
+        run.pruned.extend(pruned);
+        run.changed = true;
+    }
     save(sh, &mut run, b"startup");
 }
 
-/// Writes the cache if it changed, with the environment and options of
-/// this shell.
+/// Exclusive `flock` on `<cache>.lock` so concurrent shell startups don't
+/// clobber each other's startup cache entries.
+struct CacheLock(i32);
+
+impl CacheLock {
+    fn acquire(path: &[u8]) -> Option<CacheLock> {
+        let lock = [path, b".lock"].concat();
+        let fd = sys::open(&lock, libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o600).ok()?;
+        loop {
+            // SAFETY: blocking flock on an fd we own.
+            if unsafe { libc::flock(fd, libc::LOCK_EX) } == 0 {
+                return Some(CacheLock(fd));
+            }
+            if sys::errno() != libc::EINTR {
+                sys::close(fd);
+                return None;
+            }
+        }
+    }
+}
+
+impl Drop for CacheLock {
+    fn drop(&mut self) {
+        sys::close(self.0);
+    }
+}
+
+/// Merges the entries built or pruned by `mine` into an on-disk cache of the
+/// same build and directory, preserving entries added by concurrent shells.
+fn merge_cache(mut disk: Cache, mine: &Cache, pruned: &[(Vec<u8>, Vec<u8>)]) -> Cache {
+    if !pruned.is_empty() {
+        disk.entries
+            .retain(|e| !pruned.iter().any(|(id, key)| e.id == *id && e.key == *key));
+    }
+    for e in &mine.entries {
+        if e.built {
+            disk.store(e.clone());
+        }
+    }
+    disk.time = mine.time;
+    disk.mode = mine.mode.clone();
+    disk.env = mine.env.clone();
+    disk
+}
+
+/// Writes the cache if it changed, under an exclusive lock, merging with any
+/// compatible on-disk updates written by concurrent shells.
 fn save(sh: &Shell, run: &mut Run, name: &[u8]) {
     let Some(path) = run.path.as_ref().filter(|_| run.changed) else {
         return;
     };
     run.cache.built_by(sh, name);
-    if let Err(e) = write_cache(path, &run.cache.serialize()) {
+    if let Err(e) = save_merged(path, &run.cache, &run.pruned) {
         sh.error(format!(
             "cannot write startup cache {}: {}",
             String::from_utf8_lossy(path),
             sys::strerror(e)
         ));
+    } else {
+        for e in &mut run.cache.entries {
+            e.built = false;
+        }
+        run.pruned.clear();
     }
     run.changed = false;
+}
+
+fn save_merged(path: &[u8], cache: &Cache, pruned: &[(Vec<u8>, Vec<u8>)]) -> Result<(), i32> {
+    ensure_cache_dir(path)?;
+    let _lock = CacheLock::acquire(path);
+    let to_write = std::fs::read(to_path(path))
+        .ok()
+        .and_then(|t| Cache::parse(&t))
+        .filter(|disk| disk.build == cache.build && disk.dir == cache.dir)
+        .map(|disk| merge_cache(disk, cache, pruned));
+    let bytes = to_write.as_ref().unwrap_or(cache).serialize();
+    write_cache_unlocked(path, &bytes)
 }
 
 /// Runs a `__luish_cache` block while a startup file runs: from the cache if
@@ -995,9 +1082,7 @@ pub fn mark_cache_dir(dir: &std::path::Path) {
     }
 }
 
-/// Writes the cache with mode 0600 (exported variables can hold tokens),
-/// through a temporary file renamed into place.
-fn write_cache(path: &[u8], text: &[u8]) -> Result<(), i32> {
+fn ensure_cache_dir(path: &[u8]) -> Result<(), i32> {
     use std::os::unix::fs::DirBuilderExt;
     let slash = path.iter().rposition(|&c| c == b'/').unwrap_or(0);
     let parent = to_path(&path[..slash]);
@@ -1007,6 +1092,18 @@ fn write_cache(path: &[u8], text: &[u8]) -> Result<(), i32> {
         .create(&parent)
         .map_err(|e| e.raw_os_error().unwrap_or(libc::EIO))?;
     mark_cache_dir(&parent);
+    Ok(())
+}
+
+/// Writes the cache with mode 0600 (exported variables can hold tokens),
+/// under an exclusive lock, through a temporary file renamed into place.
+fn write_cache(path: &[u8], text: &[u8]) -> Result<(), i32> {
+    ensure_cache_dir(path)?;
+    let _lock = CacheLock::acquire(path);
+    write_cache_unlocked(path, text)
+}
+
+fn write_cache_unlocked(path: &[u8], text: &[u8]) -> Result<(), i32> {
     let (fd, tmp) = sys::mkstemp(&[path, b"."].concat())?;
     let ok = sys::write_all(fd, text);
     let e = sys::errno();
@@ -1411,4 +1508,51 @@ fn ago(secs: i64) -> String {
         _ => (secs / 86400, "day"),
     };
     format!(" ({n} {unit}{} ago)", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_merged_preserves_concurrent_entries() {
+        let dir = std::env::temp_dir().join(format!("luish-startcache-test-{}", sys::getpid()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache_path = dir.join("rc-test");
+        let path_bytes = cache_path.as_os_str().as_encoded_bytes();
+
+        let mut c1 = Cache::new(b"/cfg");
+        c1.store(new_entry(
+            b"block 1 /a".to_vec(),
+            b"k1".to_vec(),
+            Vec::new(),
+            b"c1".to_vec(),
+        ));
+        save_merged(path_bytes, &c1, &[]).unwrap();
+
+        // A concurrent shell started before c1 saved, built a disjoint entry k2,
+        // and now saves: both k1 and k2 must remain on disk.
+        let mut c2 = Cache::new(b"/cfg");
+        c2.store(new_entry(
+            b"block 2 /b".to_vec(),
+            b"k2".to_vec(),
+            Vec::new(),
+            b"c2".to_vec(),
+        ));
+        save_merged(path_bytes, &c2, &[]).unwrap();
+
+        let disk = Cache::parse(&std::fs::read(&cache_path).unwrap()).unwrap();
+        assert_eq!(disk.entries.len(), 2);
+        assert!(disk.entries.iter().any(|e| e.id == b"block 1 /a" && e.key == b"k1"));
+        assert!(disk.entries.iter().any(|e| e.id == b"block 2 /b" && e.key == b"k2"));
+
+        // Pruning k1 while another entry k2 exists only removes k1.
+        let c3 = Cache::new(b"/cfg");
+        save_merged(path_bytes, &c3, &[(b"block 1 /a".to_vec(), b"k1".to_vec())]).unwrap();
+        let disk = Cache::parse(&std::fs::read(&cache_path).unwrap()).unwrap();
+        assert_eq!(disk.entries.len(), 1);
+        assert_eq!(disk.entries[0].id, b"block 2 /b");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
