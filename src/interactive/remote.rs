@@ -29,6 +29,10 @@ use crate::sys;
 /// before it draws the line without the answer.
 const LOOKUP_WAIT: Duration = Duration::from_millis(20);
 
+/// How long Tab waits for the server to answer before giving up so a stalled
+/// SSH link cannot freeze the local editor indefinitely.
+const TAB_WAIT: Duration = Duration::from_secs(5);
+
 /// The highlighter's questions about files, with their answers (None
 /// until they come).
 type Lookups = HashMap<(Query, Vec<u8>), Option<Found>>;
@@ -361,13 +365,39 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
     let none = || Tab::Matches(before.len(), Matches::default());
     LINK.with_borrow(|link| {
         let Some(link) = link else { return none() };
+        // Drain any stale `TAB_REPLY` from a previously timed-out Tab (and any
+        // queued lookup replies) before sending the new request.
+        loop {
+            match link.reply(Some(Duration::ZERO)) {
+                Reply::Frame(msg::TAB_REPLY, _) => {}
+                Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(kind, data) => {
+                    let exit = kind == msg::EXIT;
+                    link.stash(Some((kind, data)));
+                    if exit {
+                        return none();
+                    }
+                    break;
+                }
+                Reply::Disconnected => {
+                    link.stash(None);
+                    return none();
+                }
+                Reply::Timeout => break,
+            }
+        }
         let mut e = Enc::default();
         e.bytes(before).bytes(after);
         if !link.send(msg::TAB, &e.buf) {
             return none();
         }
+        let until = Instant::now() + TAB_WAIT;
         loop {
-            match link.reply(None) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return none();
+            }
+            match link.reply(Some(left)) {
                 Reply::Frame(msg::TAB_REPLY, data) => {
                     let tab = decode_tab(&mut Dec::new(&data)).filter(|t| {
                         let start = match t {
@@ -894,5 +924,46 @@ mod tests {
         let _ = lookup(Query::Dir, b"/tmp");
         LINK.set(None);
         assert_eq!(*stashed.borrow(), vec![Some((msg::EXIT, vec![0, 0, 0, 7])), None]);
+    }
+
+    #[test]
+    fn remote_tab_drains_stale_reply_and_handles_timeout() {
+        use std::collections::VecDeque;
+
+        struct DrainLink {
+            before_send: RefCell<VecDeque<Reply>>,
+            after_send: RefCell<VecDeque<Reply>>,
+            sent: Cell<bool>,
+        }
+        impl Link for DrainLink {
+            fn send(&self, _: u8, _: &[u8]) -> bool {
+                self.sent.set(true);
+                true
+            }
+            fn reply(&self, wait: Option<Duration>) -> Reply {
+                assert!(wait.is_some());
+                let q = if self.sent.get() {
+                    &self.after_send
+                } else {
+                    &self.before_send
+                };
+                q.borrow_mut().pop_front().unwrap_or(Reply::Timeout)
+            }
+            fn stash(&self, _: Option<(u8, Vec<u8>)>) {}
+        }
+
+        let mut stale = Enc::default();
+        encode_tab(&mut stale, &Tab::Expand(0, "stale".into()));
+        let mut fresh = Enc::default();
+        encode_tab(&mut fresh, &Tab::Expand(0, "fresh".into()));
+        let link = DrainLink {
+            before_send: RefCell::new(VecDeque::from([Reply::Frame(msg::TAB_REPLY, stale.buf)])),
+            after_send: RefCell::new(VecDeque::from([Reply::Frame(msg::TAB_REPLY, fresh.buf)])),
+            sent: Cell::new(false),
+        };
+        LINK.set(Some(Box::new(link)));
+        let got = remote_tab(b"fr", b"");
+        LINK.set(None);
+        assert!(matches!(got, Tab::Expand(0, ref s) if s == "fresh"));
     }
 }

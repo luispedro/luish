@@ -1,4 +1,5 @@
 Unreleased
+    * SSH mode: cap remote Tab waits at 5s and discard stale Tab replies from timed-out requests
     * Plugins: abort runaway Rhai extensions whose RSS growth exceeds 512 MiB during execution
     * Plugins: enforce hook/completer deadlines and SIGINT in sh::read_line, sh::glob, and capture pipes
     * Plugins: close inherited file descriptors (>= 3) in the detached auto-update grandchild
