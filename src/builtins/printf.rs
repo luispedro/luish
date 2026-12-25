@@ -4,6 +4,13 @@ use super::echo::echo_escapes;
 use crate::shell::{ExecResult, Shell};
 use crate::sys;
 
+/// Maximum buffered `printf` output (64 MiB in normal runs; 1 MiB under
+/// fuzzing) so a huge width/precision specifier cannot OOM the shell.
+#[cfg(not(fuzzing))]
+const MAX_OUTPUT: usize = 64 << 20;
+#[cfg(fuzzing)]
+const MAX_OUTPUT: usize = 1 << 20;
+
 struct Args<'a> {
     args: &'a [Vec<u8>],
     next: usize,
@@ -18,7 +25,10 @@ impl Args<'_> {
     }
 
     fn report(&mut self, sh: &Shell, arg: &[u8], msg: &str) {
+        #[cfg(not(fuzzing))]
         sh.berr(b"printf", format!("{}: {msg}", String::from_utf8_lossy(arg)));
+        #[cfg(fuzzing)]
+        let _ = (sh, arg, msg);
         self.status = 1;
     }
 
@@ -89,16 +99,16 @@ impl Args<'_> {
     }
 }
 
-fn pad(out: &mut Vec<u8>, s: &[u8], width: Option<usize>, prec: Option<usize>, left: bool) {
+fn pad(out: &mut Vec<u8>, s: &[u8], width: Option<usize>, prec: Option<usize>, left: bool) -> Result<(), ()> {
     let s = match prec {
         Some(p) if p < s.len() => &s[..p],
         _ => s,
     };
     let w = width.unwrap_or(0);
     let fill = w.saturating_sub(s.len());
-    if fill > 0 && out.try_reserve(fill.saturating_add(s.len())).is_err() {
-        out.extend_from_slice(s);
-        return;
+    let add = fill.saturating_add(s.len());
+    if out.len().saturating_add(add) > MAX_OUTPUT || (fill > 0 && out.try_reserve(add).is_err()) {
+        return Err(());
     }
     if !left {
         out.extend(std::iter::repeat_n(b' ', fill));
@@ -107,45 +117,51 @@ fn pad(out: &mut Vec<u8>, s: &[u8], width: Option<usize>, prec: Option<usize>, l
     if left {
         out.extend(std::iter::repeat_n(b' ', fill));
     }
+    Ok(())
 }
 
-fn c_format(mut call: impl FnMut(*mut libc::c_char, usize) -> libc::c_int) -> Vec<u8> {
+fn c_format(max_len: usize, mut call: impl FnMut(*mut libc::c_char, usize) -> libc::c_int) -> Result<Vec<u8>, ()> {
     let mut buf = vec![0u8; 512];
     let n = call(buf.as_mut_ptr() as *mut libc::c_char, buf.len());
     if n < 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let len = n as usize;
+    if len > max_len {
+        return Err(());
+    }
     if len >= buf.len() {
         let Some(needed) = len.checked_add(1) else {
-            return Vec::new();
+            return Err(());
         };
         buf = Vec::new();
         if buf.try_reserve_exact(needed).is_err() {
-            return Vec::new();
+            return Err(());
         }
         buf.resize(needed, 0);
         let n2 = call(buf.as_mut_ptr() as *mut libc::c_char, buf.len());
         if n2 < 0 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         buf.truncate((n2 as usize).min(len));
-        return buf;
+        return Ok(buf);
     }
     buf.truncate(len);
-    buf
+    Ok(buf)
 }
 
-fn c_format_int(spec: &[u8], v: i64) -> Vec<u8> {
+fn c_format_int(spec: &[u8], v: i64, max_len: usize) -> Result<Vec<u8>, ()> {
     let fmt = sys::cstr(spec);
     // SAFETY: fmt is a valid single integer conversion with the `ll` modifier.
-    c_format(|ptr, cap| unsafe { libc::snprintf(ptr, cap, fmt.as_ptr(), v as libc::c_longlong) })
+    c_format(max_len, |ptr, cap| unsafe {
+        libc::snprintf(ptr, cap, fmt.as_ptr(), v as libc::c_longlong)
+    })
 }
 
-fn c_format_float(spec: &[u8], v: f64) -> Vec<u8> {
+fn c_format_float(spec: &[u8], v: f64, max_len: usize) -> Result<Vec<u8>, ()> {
     let fmt = sys::cstr(spec);
     // SAFETY: fmt is a valid single floating-point conversion.
-    c_format(|ptr, cap| unsafe { libc::snprintf(ptr, cap, fmt.as_ptr(), v) })
+    c_format(max_len, |ptr, cap| unsafe { libc::snprintf(ptr, cap, fmt.as_ptr(), v) })
 }
 
 /// Processes the format once. Returns `Err(())` to stop all output (`\c`
@@ -238,10 +254,13 @@ fn format_once(sh: &Shell, fmt: &[u8], args: &mut Args, out: &mut Vec<u8>) -> Re
             }
         }
         let Some(&conv) = fmt.get(i) else {
+            #[cfg(not(fuzzing))]
             sh.berr(
                 b"printf",
                 format!("{}: invalid directive", String::from_utf8_lossy(&fmt[start..])),
             );
+            #[cfg(fuzzing)]
+            let _ = (sh, start);
             args.status = 2;
             return Err(());
         };
@@ -271,16 +290,27 @@ fn format_once(sh: &Shell, fmt: &[u8], args: &mut Args, out: &mut Vec<u8>) -> Re
             spec.push(b'.');
             spec.extend_from_slice(p.to_string().as_bytes());
         }
+        let remaining = MAX_OUTPUT.saturating_sub(out.len());
+        let too_large = |args: &mut Args| {
+            #[cfg(not(fuzzing))]
+            sh.berr(b"printf", "output too large");
+            args.status = 1;
+            Err(())
+        };
         match conv {
             b's' => {
                 let a = args.next().unwrap_or_default().to_vec();
-                pad(out, &a, uwidth, uprec, left);
+                if pad(out, &a, uwidth, uprec, left).is_err() {
+                    return too_large(args);
+                }
             }
             b'b' => {
                 let a = args.next().unwrap_or_default().to_vec();
                 let mut s = Vec::new();
                 let stop = echo_escapes(&a, &mut s);
-                pad(out, &s, uwidth, uprec, left);
+                if pad(out, &s, uwidth, uprec, left).is_err() {
+                    return too_large(args);
+                }
                 if stop {
                     return Err(());
                 }
@@ -288,24 +318,41 @@ fn format_once(sh: &Shell, fmt: &[u8], args: &mut Args, out: &mut Vec<u8>) -> Re
             b'c' => {
                 let a = args.next().unwrap_or_default();
                 let s: Vec<u8> = a.first().copied().into_iter().collect();
-                pad(out, &s, uwidth, None, left);
+                if pad(out, &s, uwidth, None, left).is_err() {
+                    return too_large(args);
+                }
             }
             b'd' | b'i' | b'o' | b'u' | b'x' | b'X' => {
                 let v = args.number(sh, matches!(conv, b'd' | b'i'));
+                if uwidth.is_some_and(|w| w > remaining) || uprec.is_some_and(|p| p > remaining) {
+                    return too_large(args);
+                }
                 spec.extend_from_slice(b"ll");
                 spec.push(conv);
-                out.extend(c_format_int(&spec, v));
+                let Ok(formatted) = c_format_int(&spec, v, remaining) else {
+                    return too_large(args);
+                };
+                out.extend(formatted);
             }
             b'e' | b'E' | b'f' | b'F' | b'g' | b'G' | b'a' | b'A' => {
                 let v = args.float(sh);
+                if uwidth.is_some_and(|w| w > remaining) || uprec.is_some_and(|p| p > remaining) {
+                    return too_large(args);
+                }
                 spec.push(conv);
-                out.extend(c_format_float(&spec, v));
+                let Ok(formatted) = c_format_float(&spec, v, remaining) else {
+                    return too_large(args);
+                };
+                out.extend(formatted);
             }
             _ => {
+                #[cfg(not(fuzzing))]
                 sh.berr(
                     b"printf",
                     format!("{}: invalid directive", String::from_utf8_lossy(&fmt[start..i])),
                 );
+                #[cfg(fuzzing)]
+                let _ = (sh, start, i);
                 args.status = 2;
                 return Err(());
             }
@@ -382,10 +429,19 @@ mod tests {
         assert_eq!(status, 0);
         assert_eq!(out, b"42|1.500000|7");
 
-        // Must not panic on i64::MIN width or EOVERFLOW from snprintf.
-        let (out, _) = format(&sh, b"%*d", &[i64::MIN.to_string().into_bytes(), b"1".to_vec()]);
+        // Must not panic or OOM on huge widths/precisions or i64::MIN width.
+        let (out, status) = format(&sh, b"%*d", &[i64::MIN.to_string().into_bytes(), b"1".to_vec()]);
         assert!(out.is_empty());
-        let (out, _) = format(&sh, b"%*f", &[b"3000000000".to_vec(), b"1".to_vec()]);
+        assert_eq!(status, 1);
+        let (out, status) = format(&sh, b"%*f", &[b"3000000000".to_vec(), b"1".to_vec()]);
         assert!(out.is_empty());
+        assert_eq!(status, 1);
+        let (out, status) = format(
+            &sh,
+            b"%0547041747e",
+            &[b"1".to_vec(), b"2".to_vec(), b"3".to_vec(), b"4".to_vec()],
+        );
+        assert!(out.is_empty());
+        assert_eq!(status, 1);
     }
 }

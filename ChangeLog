@@ -1,4 +1,5 @@
 Unreleased
+    * printf: bound buffered output at 64 MiB so huge width/precision specifiers fail cleanly instead of OOMing the shell
     * Line editor: skip syntax highlighting on pasted lines larger than 32 KiB to avoid redraw stalls
     * History file: cap incremental reads at 64 MiB, separate appends after unterminated lines, and preserve symlinks when trimming
     * SSH mode: cap remote Tab waits at 5s and discard stale Tab replies from timed-out requests
