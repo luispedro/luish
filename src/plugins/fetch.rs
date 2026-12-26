@@ -198,6 +198,26 @@ pub fn valid_url(url: &str) -> bool {
         && !url.starts_with("fd::")
 }
 
+/// Whether `url` is a remote git URL (not a local filesystem path or `file:`
+/// URL). Used when `allow_local` is false (git plugin manifests).
+pub fn is_remote_url(url: &str) -> bool {
+    if !valid_url(url) {
+        return false;
+    }
+    if let Some((scheme, rest)) = url.split_once("://") {
+        return !rest.is_empty() && matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http" | "ssh" | "git");
+    }
+    // SCP-like syntax: `[user@]host:path` (colon before any slash, not `file:` or `helper::`).
+    if let Some((host, path)) = url.split_once(':') {
+        return !host.is_empty()
+            && !path.is_empty()
+            && !path.starts_with(':')
+            && !host.contains('/')
+            && !host.eq_ignore_ascii_case("file");
+    }
+    false
+}
+
 /// Whether `r` is a safe git branch or tag name (no leading `-`, refspec
 /// separator `:`, whitespace, control characters, `..`, or `@{`).
 pub fn valid_ref(r: &str) -> bool {
@@ -501,15 +521,78 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
     r
 }
 
+/// Resolves `target` component-by-component starting from `start_dir` (which
+/// must lie inside `canon_root`), following every intermediate symlink while
+/// ensuring no component ever steps outside `canon_root`, even when the final
+/// target does not exist.
+fn resolve_confined(canon_root: &std::path::Path, start_dir: &std::path::Path, target: &[u8]) -> bool {
+    use std::collections::VecDeque;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    if target.starts_with(b"/") {
+        return false;
+    }
+    let Ok(rel_start) = start_dir.strip_prefix(canon_root) else {
+        return false;
+    };
+    let mut rel: Vec<Vec<u8>> = rel_start
+        .components()
+        .map(|c| c.as_os_str().as_bytes().to_vec())
+        .collect();
+    let mut pending: VecDeque<Vec<u8>> = target.split(|&b| b == b'/').map(<[u8]>::to_vec).collect();
+    let mut hops: usize = 0;
+
+    while let Some(comp) = pending.pop_front() {
+        if comp.is_empty() || comp == b"." {
+            continue;
+        }
+        if comp == b".." {
+            if rel.pop().is_none() {
+                return false;
+            }
+            continue;
+        }
+        rel.push(comp);
+        let mut cur = canon_root.to_path_buf();
+        for c in &rel {
+            cur.push(OsStr::from_bytes(c));
+        }
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                hops += 1;
+                if hops > 40 {
+                    return false;
+                }
+                let Ok(link) = std::fs::read_link(&cur) else {
+                    return false;
+                };
+                let lb = link.as_os_str().as_bytes();
+                if lb.starts_with(b"/") {
+                    return false;
+                }
+                rel.pop();
+                for part in lb.split(|&b| b == b'/').rev() {
+                    pending.push_front(part.to_vec());
+                }
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
 /// Rejects any symbolic link under `root` whose target escapes `root`
-/// (either lexically or after resolving intermediate symlinks).
+/// (either lexically or after resolving intermediate symlinks, including
+/// dangling targets and symlink loops).
 fn check_symlinks(root: &[u8]) -> Result<(), String> {
     use std::os::unix::ffi::OsStrExt;
     let canon_root = std::fs::canonicalize(to_path(root)).map_err(|e| e.to_string())?;
-    let canon_bytes = canon_root.as_os_str().as_bytes().to_vec();
     let mut stack = vec![canon_root.clone()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
         for entry in entries.flatten() {
             let Ok(ft) = entry.file_type() else { continue };
             let path = entry.path();
@@ -517,26 +600,10 @@ fn check_symlinks(root: &[u8]) -> Result<(), String> {
                 stack.push(path);
             } else if ft.is_symlink() {
                 let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
-                let tb = target.as_os_str().as_bytes();
-                let rel = path.strip_prefix(&canon_root).unwrap_or(&path);
-                let bad = || rel.to_string_lossy().into_owned();
-                if tb.starts_with(b"/") {
-                    return Err(bad());
-                }
-                let parent = path.parent().unwrap_or(&canon_root).as_os_str().as_bytes();
-                let joined = [parent, b"/", tb].concat();
-                let lex = crate::builtins::cd::canonicalize(&joined);
-                let inside = |p: &[u8]| {
-                    p == canon_bytes.as_slice()
-                        || (p.starts_with(&canon_bytes) && p.get(canon_bytes.len()) == Some(&b'/'))
-                };
-                if !inside(&lex) {
-                    return Err(bad());
-                }
-                if let Ok(real) = std::fs::canonicalize(&path)
-                    && !inside(real.as_os_str().as_bytes())
-                {
-                    return Err(bad());
+                let parent = path.parent().unwrap_or(&canon_root);
+                if !resolve_confined(&canon_root, parent, target.as_os_str().as_bytes()) {
+                    let rel = path.strip_prefix(&canon_root).unwrap_or(&path);
+                    return Err(rel.to_string_lossy().into_owned());
                 }
             }
         }
@@ -551,8 +618,8 @@ fn show(p: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_symlinks, checkout, is_hash, legacy_repo_key, migrate_repo_cache, newest_release, repo_key, sha256,
-        valid_ref, valid_subdir, valid_url,
+        check_symlinks, checkout, is_hash, is_remote_url, legacy_repo_key, migrate_repo_cache, newest_release,
+        repo_key, sha256, valid_ref, valid_subdir, valid_url,
     };
 
     #[test]
@@ -677,6 +744,21 @@ mod tests {
         assert!(!valid_url("fd::3"));
         assert!(!valid_url("https://a\nb"));
 
+        assert!(is_remote_url("https://github.com/luispedro/luish.git"));
+        assert!(is_remote_url("http://example.com/repo.git"));
+        assert!(is_remote_url("ssh://git@example.com/repo.git"));
+        assert!(is_remote_url("git://example.com/repo.git"));
+        assert!(is_remote_url("git@github.com:luispedro/luish.git"));
+        assert!(is_remote_url("https://[::1]/repo.git"));
+        assert!(!is_remote_url("file:///tmp/repo"));
+        assert!(!is_remote_url("FILE:///tmp/repo"));
+        assert!(!is_remote_url("file:/tmp/repo"));
+        assert!(!is_remote_url("/tmp/repo"));
+        assert!(!is_remote_url("../repo"));
+        assert!(!is_remote_url("repo"));
+        assert!(!is_remote_url("remote::helper"));
+        assert!(!is_remote_url("ftp://example.com/repo"));
+
         assert!(valid_ref("main"));
         assert!(valid_ref("v0.8.0"));
         assert!(valid_ref("feature/foo-1"));
@@ -711,6 +793,17 @@ mod tests {
         let _ = std::fs::remove_file(base.join("sub/escape"));
         // Absolute symlink is rejected.
         symlink("/etc/passwd", base.join("abs")).unwrap();
+        assert!(check_symlinks(base.as_os_str().as_bytes()).is_err());
+        let _ = std::fs::remove_file(base.join("abs"));
+        // Chained dangling symlink escaping through an in-repo symlink is rejected.
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        symlink("../..", base.join("a/b/up")).unwrap();
+        assert!(check_symlinks(base.as_os_str().as_bytes()).is_ok());
+        symlink("up/../../nonexistent", base.join("a/b/escape")).unwrap();
+        assert!(check_symlinks(base.as_os_str().as_bytes()).is_err());
+        let _ = std::fs::remove_file(base.join("a/b/escape"));
+        // Symlink loop is rejected.
+        symlink("loop", base.join("a/b/loop")).unwrap();
         assert!(check_symlinks(base.as_os_str().as_bytes()).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }

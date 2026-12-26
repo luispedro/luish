@@ -797,6 +797,13 @@ impl Reader<'_> {
                     self.err(o, format!("{name}.git: bad URL {url:?}"));
                     return None;
                 }
+                if !self.allow_local && !fetch::is_remote_url(&url) {
+                    self.err(
+                        o,
+                        format!("{name}: local git sources are not allowed in a git plugin's manifest"),
+                    );
+                    return None;
+                }
                 (
                     Origin::Git {
                         url: url.clone(),
@@ -1786,7 +1793,10 @@ impl<'a> Resolver<'a> {
             let file = [abs.as_slice(), b"/plugin.toml"].concat();
             // A git plugin's files are in the data directory, which
             // messages don't show.
-            let git = self.data.as_ref().is_some_and(|d| abs.starts_with(d));
+            let git = self
+                .data
+                .as_ref()
+                .is_some_and(|d| abs == *d || (abs.starts_with(d) && abs.get(d.len()) == Some(&b'/')));
             let shown = match git {
                 true => format!("{label}:{rel}/plugin.toml").into_bytes(),
                 false => file.clone(),
@@ -2975,5 +2985,37 @@ mod tests {
              \n[[source]]\nurl = \"a\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\n\
              \n[[source]]\nurl = \"b\"\nbranch = \"main\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\n"
         );
+    }
+
+    #[test]
+    fn remote_manifest_rejects_local_git_sources() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("luish-manifest-test-{}", crate::sys::getpid()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            r#"
+[available]
+bad_file = { git = "file:///tmp/private" }
+bad_path = { git = "/tmp/private" }
+ok_https = { git = "https://github.com/luispedro/luish.git" }
+"#,
+        )
+        .unwrap();
+        let sh = crate::shell::Shell::new();
+        let mut problems = Vec::new();
+        let m = super::manifest(
+            &sh,
+            dir.as_os_str().as_bytes(),
+            b"remote:plugin.toml",
+            true,
+            &mut problems,
+        );
+        assert_eq!(m.available.len(), 1);
+        assert_eq!(m.available[0].0, "ok_https");
+        assert_eq!(problems.len(), 2);
+        assert!(problems.iter().all(|p| p.msg.contains("local git sources")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
