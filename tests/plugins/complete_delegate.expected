@@ -58,3 +58,11 @@ status 1
 status 1
 --- bad dir y
 status 1
+=== tilde in delegated dir
+--- wrap -C d inner files ~/a
+~/afile 
+status 0
+--- wrap -C d inner files ~/d/
+~/d/dfile 
+~/d/inner/
+status 0

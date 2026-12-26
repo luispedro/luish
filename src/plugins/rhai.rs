@@ -2118,7 +2118,7 @@ impl Host {
             match r {
                 Ok(Answer::Candidates(Some((prefix, c)))) => break Ok(Completion::Candidates(prefix, c)),
                 // luish's filenames would be those of the shell's directory.
-                Ok(Answer::Candidates(None)) if cwd.is_some() => break Ok(files(&words[index])),
+                Ok(Answer::Candidates(None)) if cwd.is_some() => break Ok(files(sh, &words[index])),
                 Ok(Answer::Candidates(None)) => break Ok(Completion::Default),
                 Ok(Answer::Delegate {
                     words: w,
@@ -2153,16 +2153,48 @@ impl Host {
     }
 }
 
-/// The files that complete `word` in the current directory, with a `/`
-/// after the name of a directory, for a completer that was handed the line
-/// over in another directory and answered `()`. Names that start with `.`
-/// only if the word does, as luish completes filenames.
-fn files(word: &[u8]) -> Completion {
-    if word.starts_with(b"~") {
-        return Completion::Candidates(0, Vec::new());
-    }
+/// The files that complete `word` in the current directory (or under `~` /
+/// `~user`), with a `/` after the name of a directory, for a completer that
+/// was handed the line over in another directory and answered `()`. Names
+/// that start with `.` only if the word does, as luish completes filenames.
+fn files(sh: &Shell, word: &[u8]) -> Completion {
     let slash = word.iter().rposition(|&c| c == b'/').map_or(0, |k| k + 1);
-    let (dir, rest) = word.split_at(slash);
+    let (dir, rest): (Vec<u8>, &[u8]) = if word.starts_with(b"~") {
+        let Some(first_slash) = word.iter().position(|&c| c == b'/') else {
+            let candidates = sys::user_names()
+                .into_iter()
+                .map(|u| {
+                    let value = [&b"~"[..], &u, b"/"].concat();
+                    Candidate {
+                        display: Some(value[..value.len() - 1].to_vec()),
+                        suffix: Suffix::None,
+                        kind: CandidateKind::Dir,
+                        ..Candidate::word(&value)
+                    }
+                })
+                .collect();
+            return Completion::Candidates(0, candidates);
+        };
+        let user = &word[1..first_slash];
+        let home = if user.is_empty() {
+            sh.get_var(b"HOME")
+        } else {
+            sys::home_dir(user)
+        };
+        let Some(home) = home.filter(|h| !h.is_empty()) else {
+            return Completion::Candidates(0, Vec::new());
+        };
+        let sub = &word[first_slash + 1..slash];
+        let dir = if sub.is_empty() {
+            home
+        } else {
+            [home.as_slice(), b"/", sub].concat()
+        };
+        (dir, &word[slash..])
+    } else {
+        let (dir, rest) = word.split_at(slash);
+        (if dir.is_empty() { b".".to_vec() } else { dir.to_vec() }, rest)
+    };
     let mut pattern = Vec::new();
     for &c in rest {
         if b"\\*?[]{}()<>|#^~,!".contains(&c) {
@@ -2171,8 +2203,7 @@ fn files(word: &[u8]) -> Completion {
         pattern.push(c);
     }
     pattern.extend_from_slice(if rest.starts_with(b".") { b"*(D-M)" } else { b"*(-M)" });
-    let names = crate::expand::glob::glob_in(if dir.is_empty() { b"." } else { dir }, &pattern, DEADLINE.get())
-        .unwrap_or_default();
+    let names = crate::expand::glob::glob_in(&dir, &pattern, DEADLINE.get()).unwrap_or_default();
     let candidates = names
         .iter()
         .map(|n| {

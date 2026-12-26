@@ -76,3 +76,6 @@ c 'bad index y'
 c 'bad empty y'
 c 'bad words y'
 c 'bad dir y'
+echo "=== tilde in delegated dir"
+c 'wrap -C d inner files ~/a'
+c 'wrap -C d inner files ~/d/'
