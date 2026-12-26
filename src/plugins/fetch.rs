@@ -281,8 +281,9 @@ fn migrate_repo_cache(base: &[u8], url: &str, new_dir: &[u8]) {
     }
 }
 
-/// The bare repository for `url`, created if it doesn't exist.
-fn repository(sh: &mut Shell, url: &str) -> Result<Vec<u8>, String> {
+/// The bare repository for `url` (held under its exclusive lock), created
+/// and initialized if it doesn't exist yet.
+fn repository(sh: &mut Shell, url: &str) -> Result<(Vec<u8>, Option<RepoLock>), String> {
     let base = git_dir(sh)?;
     let dir = [base.as_slice(), b"/", repo_key(url).as_bytes()].concat();
     migrate_repo_cache(&base, url, &dir);
@@ -291,9 +292,13 @@ fn repository(sh: &mut Shell, url: &str) -> Result<Vec<u8>, String> {
         if let Some(cache) = crate::startcache::cache_dir(sh) {
             crate::startcache::mark_cache_dir(&to_path(&cache));
         }
+    }
+    let lock = RepoLock::acquire(&dir);
+    let head = [dir.as_slice(), b"/HEAD"].concat();
+    if !to_path(&head).is_file() {
         git(sh, &dir, &["init", "-q", "--bare"])?;
     }
-    Ok(dir)
+    Ok((dir, lock))
 }
 
 /// What to fetch for `at`.
@@ -373,8 +378,7 @@ pub fn resolve(sh: &mut Shell, url: &str, at: &GitRef) -> Result<String, String>
         return Err(format!("bad git URL {url:?}"));
     }
     let at = &concrete(sh, url, at)?;
-    let dir = repository(sh, url)?;
-    let _lock = RepoLock::acquire(&dir);
+    let (dir, _lock) = repository(sh, url)?;
     git(
         sh,
         &dir,
@@ -429,8 +433,7 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
     if !valid_url(url) {
         return Err(format!("bad git URL {url:?}"));
     }
-    let dir = repository(sh, url)?;
-    let _lock = RepoLock::acquire(&dir);
+    let (dir, _lock) = repository(sh, url)?;
     let object = format!("{commit}^{{commit}}");
     // Not `cat-file -e`, which prints an error for a missing commit.
     let have = |sh: &mut Shell| git(sh, &dir, &["rev-parse", "-q", "--verify", &object]).is_ok();
