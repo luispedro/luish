@@ -601,9 +601,16 @@ impl Shell {
                 self.set_var_value(name, Value::Array(Box::new(values)))
             };
         }
-        let mut a = match self.vars.get_value(name) {
-            Some(v) if append => v.elements().to_vec(),
-            _ => Vec::new(),
+        let mut a = if append {
+            if let Some(s) = self.tied(name) {
+                self.tied_elements(s)
+            } else {
+                self.vars
+                    .get_value(name)
+                    .map_or_else(Vec::new, |v| v.elements().to_vec())
+            }
+        } else {
+            Vec::new()
         };
         let mut pos = a.len();
         for item in items {

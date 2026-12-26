@@ -27,3 +27,7 @@ mapfile -t path <<E
 /b
 E
 show "$PATH"
+mapfile -t -O 2 path <<E
+/c
+E
+show "$PATH"
