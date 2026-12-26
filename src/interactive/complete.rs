@@ -1464,10 +1464,15 @@ impl ShellHelper {
                     Some(Args::Bindkey) => {
                         let mut ops = 0;
                         let mut remove = false;
+                        let mut opts = true;
                         let mut it = args.iter();
                         while let Some(a) = it.next() {
+                            if opts && a == b"--" {
+                                opts = false;
+                                continue;
+                            }
                             match a.strip_prefix(b"-") {
-                                Some(o) if ops == 0 && !o.is_empty() => {
+                                Some(o) if opts && ops == 0 && !o.is_empty() => {
                                     remove |= o.contains(&b'r');
                                     if o.ends_with(b"M") {
                                         it.next();
@@ -1774,7 +1779,9 @@ impl Completer for ShellHelper {
     /// Puts the candidate in the line, or makes the edit a key asked for.
     fn update(&self, line: &mut LineBuffer, start: usize, elected: &str, cl: &mut Changeset) {
         if let Some(e) = self.keys.lock().ok().and_then(|mut k| k.edit.take()) {
-            line.replace(e.range, &e.text, cl);
+            if !e.range.is_empty() || !e.text.is_empty() {
+                line.replace(e.range, &e.text, cl);
+            }
             line.set_pos(e.pos);
             return;
         }
@@ -2592,6 +2599,8 @@ mod tests {
         let mut line = "echo \"${h[app".to_string();
         tab(&h, &mut line);
         assert_eq!(line, "echo \"${h[apple]}");
+        // `bindkey -- -x <Tab>` stops option parsing at `--` and offers widgets.
+        assert!(complete(&h, "bindkey -- -x accept-l").contains(&"accept-line ".to_string()));
     }
 
     /// Every line of up to four pieces of shell syntax is analyzed at each

@@ -2263,7 +2263,11 @@ impl Host {
                     sys::write_all(2, b"\n");
                 }
                 Self::report(sh, &cb.path, &e);
-                Ok(None)
+                Ok(sh.opt(crate::options::Opt::Interactive).then(|| Edit {
+                    range: pos..pos,
+                    text: String::new(),
+                    pos,
+                }))
             }
         }
     }
