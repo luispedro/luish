@@ -135,7 +135,7 @@ impl Shell {
                     // `builtins::vars::split_arg`).
                     [WordPart::Array(items)] => {
                         arg.push(0);
-                        for item in self.expand_items(items)? {
+                        for item in self.expand_items_with_glob(items, glob)? {
                             if let Some(k) = item.key {
                                 arg.push(b'[');
                                 arg.extend(k);
@@ -232,10 +232,14 @@ impl Shell {
     /// as a command word (giving any number of them), and `[key]=value` as
     /// an assignment.
     pub fn expand_items(&mut self, items: &[ArrayItem]) -> EResult<Vec<Item>> {
-        self.tallied(|sh| sh.expand_items_into(items))
+        self.expand_items_with_glob(items, true)
     }
 
-    fn expand_items_into(&mut self, items: &[ArrayItem]) -> EResult<Vec<Item>> {
+    fn expand_items_with_glob(&mut self, items: &[ArrayItem], glob: bool) -> EResult<Vec<Item>> {
+        self.tallied(|sh| sh.expand_items_into(items, glob))
+    }
+
+    fn expand_items_into(&mut self, items: &[ArrayItem], glob: bool) -> EResult<Vec<Item>> {
         let mut out = Vec::with_capacity(items.len());
         let mut words = Vec::new();
         for item in items {
@@ -245,7 +249,7 @@ impl Shell {
                     value: self.expand_word_str(&item.value)?,
                 }),
                 None => {
-                    self.expand_word_into(&item.value, &mut words)?;
+                    self.expand_arg_into(&item.value, glob, &mut words)?;
                     out.extend(words.drain(..).map(|value| Item { key: None, value }));
                 }
             }

@@ -38,3 +38,7 @@ echo "status $?"
 f() { local -g x; }
 (f; echo never)
 echo "status $?"
+# `noglob` suppresses globbing in declaration array literals.
+touch f1 f2
+noglob typeset -a ng=(*)
+printf '<%s>\n' "${ng[@]}"

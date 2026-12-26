@@ -1060,7 +1060,7 @@ fn is_declaration(words: &[Word]) -> bool {
     let mut names = words.iter().map(|w| w.as_literal());
     loop {
         match names.next() {
-            Some(Some(b"command" | b"builtin")) => {}
+            Some(Some(b"command" | b"builtin" | b"noglob")) => {}
             Some(Some(b"local" | b"export" | b"readonly" | b"typeset" | b"declare")) => return true,
             _ => return false,
         }
