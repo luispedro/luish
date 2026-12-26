@@ -72,7 +72,7 @@ start other programs) and 5.6 times as long (scripts that mostly run inside the 
 | build | 1.00 | 0.34 | 1.11 | 1.12 |
 | arrays (not POSIX, so relative to luish) | | 1.00 | 4.18 | 4.60 |
 
-Starting luish takes about 0.2 ms longer than dash (0.52 ms against 0.31 ms for `sh -c true`), and a command
+Starting luish takes about 0.2 ms longer than dash (0.50 ms against 0.32 ms for `sh -c true`), and a command
 substitution that forks about 1.4 times as long, as it is a larger program; that is most of the 8% on `configure`.
 `build` takes about a third as long, as luish runs `basename` and `dirname` in the shell where dash starts the
 programs, and `$(echo ...)`, `$(printf ...)` and the like don't fork at all. Everything luish adds beyond POSIX is
@@ -127,7 +127,7 @@ improvement on it.
 ## What none of them have
 
 - **Cached startup files.** luish saves the *effect* of the startup files (variables, functions, aliases, options)
-  and restores it in new shells, so a shell that sets up `nvm` starts in about 8 ms however long the setup takes.
+  and restores it in new shells, so a shell that sets up `nvm` starts in about 3 ms however long the setup takes.
   Each file is cached on its own and rerun when it changes, and `__luish_cache` blocks cache part of a file, keyed
   on the variables and files it lists. See [](../usage.md#cached-startup-files).
 - **A built-in plugin manager.** Plugins are listed in `config.toml`, fetched from GitHub or other git repositories,

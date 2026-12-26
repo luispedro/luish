@@ -70,13 +70,13 @@ program it starts faster. This counts for more with the slower utilities of Ubun
 
 ## Startup and single commands
 
-Mean of 1000 runs for the first two rows and of 20 for the others (with hyperfine), each shell run with a cleared
+Mean of 2000 runs for the first two rows (two runs of 1000) and of 20 for the others (with hyperfine), each shell run with a cleared
 environment (only `PATH`, `HOME` set to an empty directory, and `LC_ALL=C`):
 
 | Benchmark | dash | luish | bash | zsh |
 |---|--:|--:|--:|--:|
-| `sh -c true` | 0.31 ms | 0.52 ms | 0.50 ms | 0.64 ms |
-| `sh -c /bin/true` | 0.59 ms | 0.78 ms | 0.77 ms | 0.90 ms |
+| `sh -c true` | 0.32 ms | 0.50 ms | 0.51 ms | 0.65 ms |
+| `sh -c /bin/true` | 0.62 ms | 0.77 ms | 0.79 ms | 0.92 ms |
 | `while` loop, 100,000 iterations of `$((i+1))` | 79 ms | 43 ms | 173 ms | 161 ms |
 | Loop running `/bin/true` 3000 times | 0.89 s | 0.91 s | 1.20 s | 1.33 s |
 | Loop running `x=$(f)` 3000 times, `f` a function that runs `echo hi` | 0.23 s | 0.32 s | 0.51 s | 0.42 s |
@@ -94,23 +94,24 @@ or `type` with plain words (or `basename`, `dirname`, `expr`, `seq`, `id` or `un
 With [cached startup files](usage.md#cached-startup-files), a new interactive shell doesn't run its startup files:
 it restores the state they left, as shell commands saved in a file. Here the startup files load
 [nvm](https://github.com/nvm-sh/nvm) 0.39.7 (`. "$NVM_DIR/nvm.sh"` in `rc.d`), and the saved state is 153 KB, with
-110 functions. Mean of 100 runs, each started through `env -i` (which adds about 1 ms), measured on 2026-09-27 with
-luish 0.1.0 (git revision `76b9576`), on a similar machine:
+110 functions. Mean of 200 runs (two runs of 100, which agree within 1%), with the same revision, machine and
+environment as above, but with bash and zsh in their own modes (`bash`, `zsh -f`):
 
 | Run | luish | dash | bash | zsh `-f` |
 |---|---|---|---|---|
-| `-c true` (for comparison) | 3.4 ms | 3.0 ms | 3.1 ms | 3.1 ms |
-| Sourcing `nvm.sh`, without the cache | 20.7 ms | 14.6 ms | 27.9 ms | 106 ms |
-| Parsing the saved state (`-n`) | 8.5 ms | 5.2 ms | 9.8 ms | 11.8 ms |
-| Running the saved state | 8.9 ms | 5.9 ms | 11.2 ms | 11.2 ms |
-| An interactive shell (`-i -c true`), from the cache | 8.2 ms | | | |
+| `-c true` (for comparison) | 0.5 ms | 0.3 ms | 0.5 ms | 0.7 ms |
+| Sourcing `nvm.sh`, without the cache | 9.5 ms | 15.3 ms | 22.2 ms | 80.3 ms |
+| Parsing the saved state (`-n`) | 2.9 ms | 1.7 ms | 4.1 ms | 5.7 ms |
+| Running the saved state | 2.8 ms | 2.0 ms | 4.7 ms | 5.8 ms |
+| An interactive shell (`-i -c true`), from the cache | 3.3 ms | | | |
 
-So an interactive shell with nvm set up starts in about 8 ms, however long the startup files take to run. nvm here
+So an interactive shell with nvm set up starts in about 3 ms, however long the startup files take to run. nvm here
 has no version of Node installed; with a default version, `nvm.sh` also runs `nvm use`, and takes much longer, as
 do conda's initialization and other scripts that run programs, while the cached state stays the same size.
 
-luish parses large files more slowly than dash: `nvm.sh` (144 KB) takes about 4 ms to parse in luish and 2 ms in
-dash, which is most of the difference in sourcing it without the cache.
+luish parses large files more slowly than dash: `nvm.sh` (144 KB) takes about 3 ms to parse in luish and 1.5 ms in
+dash. Sourcing it is faster in luish all the same, as `nvm.sh` runs `dirname` six times, which luish does in the shell
+and dash by starting the program.
 
 ## Commands in Rhai
 

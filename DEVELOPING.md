@@ -2240,7 +2240,7 @@ docs, `docs/performance.md`; update them there after rerunning `bench/run.sh` or
 follows is what they came from and what is left.
 
 Per external command, luish makes the same syscalls as dash. Startup makes 66 syscalls to dash's 49 (56 without
-the `plugins` feature). The startup gap (0.52 ms to dash's 0.31 ms per `-c true` in `docs/performance.md`) comes
+the `plugins` feature). The startup gap (0.50 ms to dash's 0.32 ms per `-c true` in `docs/performance.md`) comes
 from the larger binary (6.2 MB) and its libraries, `libm` (for Rhai's floats), `libpthread` and `libgcc_s`:
 `LD_DEBUG=statistics` puts about 100k cycles in the dynamic loader to dash's 50k (so only some 15 µs of the gap), and
 luish takes 252 page faults to dash's 189. A command substitution that forks takes 1.4 times as long as in dash with
@@ -2266,9 +2266,10 @@ in `expand_param` cheap (arrays cost about 1% to 2% there, parameter flags under
 The `arrays` benchmark (`bench/scripts/arrays.sh`) slices arrays of a fixed size, because bash's slices are linear
 in the offset (its arrays are linked lists).
 
-luish parses large files about twice as slowly as dash (`-n` of nvm's 144 KB `nvm.sh`: about 4 ms to dash's 2 ms,
-after startup), and touches about 3 MB of memory doing it (913 page faults to dash's 266). This makes sourcing
-`nvm.sh` without the startup cache slower than in dash, and slows the warm startup cache (the `-n` row of its table).
+luish parses large files about twice as slowly as dash (`-n` of nvm's 144 KB `nvm.sh`: about 3 ms to dash's 1.5 ms,
+after startup), and touches about 3 MB of memory doing it (913 page faults to dash's 266). This slows
+the warm startup cache (the `-n` row of its table). Sourcing `nvm.sh` without the cache is still faster than in dash
+(9.5 ms to 15.3 ms), as luish runs its six `dirname`s in the shell.
 The cost is mostly allocation (dhat, `valgrind --tool=dhat` with `CARGO_PROFILE_RELEASE_DEBUG=true` for the call
 sites, counts about 31,000 allocations for `nvm.sh`, whose AST is all live at once since the file is one `{ ... }`).
 What has been done about it: a word's parts are a `Parts` (`ast.rs`), which keeps a single part inline, as most
