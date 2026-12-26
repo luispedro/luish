@@ -51,8 +51,9 @@ pub mod msg {
     pub const REQUEST: u8 = b'R';
     /// Client to shell: the line read.
     pub const LINE: u8 = b'L';
-    /// Client to shell: Tab was pressed, with the line before and after
-    /// the cursor. Answered with `TAB_REPLY`.
+    /// Client to shell: Tab was pressed, with a request id and the line
+    /// before and after the cursor. Answered with `TAB_REPLY` carrying the
+    /// same request id.
     pub const TAB: u8 = b'T';
     pub const TAB_REPLY: u8 = b't';
     /// Client to shell: a question about a file, for the highlighter.

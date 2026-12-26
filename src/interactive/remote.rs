@@ -57,6 +57,9 @@ thread_local! {
     /// Counts the requests, so that answers about the files for an earlier
     /// one are dropped.
     static PROMPT: Cell<u64> = const { Cell::new(0) };
+    /// Counts `msg::TAB` requests so late `TAB_REPLY` frames from a timed-out
+    /// Tab are ignored even if still in flight when the next Tab is sent.
+    static TAB_SEQ: Cell<u64> = const { Cell::new(0) };
     /// Keys typed while the last command ran that the next lines start
     /// with.
     static AHEAD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -126,11 +129,12 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
                 },
                 msg::TAB => {
                     let mut d = Dec::new(&f.data);
-                    let (Some(before), Some(after)) = (d.bytes(), d.bytes()) else {
+                    let (Some(seq), Some(before), Some(after)) = (d.u64(), d.bytes(), d.bytes()) else {
                         continue;
                     };
                     let tab = EDITOR.with_borrow(|e| Some(e.as_ref()?.helper()?.tab(&before, &after)));
                     let mut e = Enc::default();
+                    e.u64(seq);
                     encode_tab(&mut e, &tab.unwrap_or(Tab::Matches(before.len(), Matches::default())));
                     crate::remote::write_socket_frame(fd, msg::TAB_REPLY, &e.buf);
                 }
@@ -386,8 +390,10 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
                 Reply::Timeout => break,
             }
         }
+        let seq = TAB_SEQ.get().wrapping_add(1);
+        TAB_SEQ.set(seq);
         let mut e = Enc::default();
-        e.bytes(before).bytes(after);
+        e.u64(seq).bytes(before).bytes(after);
         if !link.send(msg::TAB, &e.buf) {
             return none();
         }
@@ -399,7 +405,11 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
             }
             match link.reply(Some(left)) {
                 Reply::Frame(msg::TAB_REPLY, data) => {
-                    let tab = decode_tab(&mut Dec::new(&data)).filter(|t| {
+                    let mut d = Dec::new(&data);
+                    if d.u64() != Some(seq) {
+                        continue;
+                    }
+                    let tab = decode_tab(&mut d).filter(|t| {
                         let start = match t {
                             Tab::Expand(s, _) | Tab::Matches(s, _) => *s,
                         };
@@ -434,6 +444,7 @@ fn lookup(q: Query, path: &[u8]) -> Option<Found> {
         loop {
             match link.reply(Some(Duration::ZERO)) {
                 Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(msg::TAB_REPLY, _) => {}
                 Reply::Frame(kind, data) => {
                     link.stash(Some((kind, data)));
                     break;
@@ -468,6 +479,7 @@ fn lookup(q: Query, path: &[u8]) -> Option<Found> {
                         return Some(found);
                     }
                 }
+                Reply::Frame(msg::TAB_REPLY, _) => {}
                 Reply::Frame(kind, data) => {
                     link.stash(Some((kind, data)));
                     return None;
@@ -933,16 +945,17 @@ mod tests {
         struct DrainLink {
             before_send: RefCell<VecDeque<Reply>>,
             after_send: RefCell<VecDeque<Reply>>,
-            sent: Cell<bool>,
+            sent_seq: Cell<Option<u64>>,
         }
         impl Link for DrainLink {
-            fn send(&self, _: u8, _: &[u8]) -> bool {
-                self.sent.set(true);
+            fn send(&self, kind: u8, data: &[u8]) -> bool {
+                assert_eq!(kind, msg::TAB);
+                self.sent_seq.set(Dec::new(data).u64());
                 true
             }
             fn reply(&self, wait: Option<Duration>) -> Reply {
                 assert!(wait.is_some());
-                let q = if self.sent.get() {
+                let q = if self.sent_seq.get().is_some() {
                     &self.after_send
                 } else {
                     &self.before_send
@@ -952,14 +965,23 @@ mod tests {
             fn stash(&self, _: Option<(u8, Vec<u8>)>) {}
         }
 
-        let mut stale = Enc::default();
-        encode_tab(&mut stale, &Tab::Expand(0, "stale".into()));
+        let seq = TAB_SEQ.get().wrapping_add(1);
+        let mut stale_queued = Enc::default();
+        stale_queued.u64(seq.wrapping_sub(1));
+        encode_tab(&mut stale_queued, &Tab::Expand(0, "stale-queued".into()));
+        let mut stale_inflight = Enc::default();
+        stale_inflight.u64(seq.wrapping_sub(1));
+        encode_tab(&mut stale_inflight, &Tab::Expand(0, "stale-inflight".into()));
         let mut fresh = Enc::default();
+        fresh.u64(seq);
         encode_tab(&mut fresh, &Tab::Expand(0, "fresh".into()));
         let link = DrainLink {
-            before_send: RefCell::new(VecDeque::from([Reply::Frame(msg::TAB_REPLY, stale.buf)])),
-            after_send: RefCell::new(VecDeque::from([Reply::Frame(msg::TAB_REPLY, fresh.buf)])),
-            sent: Cell::new(false),
+            before_send: RefCell::new(VecDeque::from([Reply::Frame(msg::TAB_REPLY, stale_queued.buf)])),
+            after_send: RefCell::new(VecDeque::from([
+                Reply::Frame(msg::TAB_REPLY, stale_inflight.buf),
+                Reply::Frame(msg::TAB_REPLY, fresh.buf),
+            ])),
+            sent_seq: Cell::new(None),
         };
         LINK.set(Some(Box::new(link)));
         let got = remote_tab(b"fr", b"");
