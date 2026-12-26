@@ -24,6 +24,8 @@ print(`mtime: ${fs::mtime("old")} ${fs::mtime("missing") ?? "none"}`);
 print(`newer: ${fs::newer("new", "old")} ${fs::newer("old", "new")} ${fs::newer("new", "missing")} ${fs::newer("missing", "new")} ${fs::newer("new", "new")}`);
 print(`older: ${fs::older("old", "new")} ${fs::older("new", "old")} ${fs::older("missing", "new")} ${fs::older("new", "missing")}`);
 print(`read_file: ${fs::read_file("f")}${fs::read_file("missing") ?? "none"} ${fs::read_file("d") ?? "none"}`);
+print(`read_file fifo/capped: ${fs::read_file("fifo") == ()} ${fs::read_file("f", 3)} ${fs::read_file("f", 0) == ""}`);
+try { fs::read_file("f", -1); } catch (e) { print(`read_file neg: ${e}`); }
 print(`list_dir: ${fs::list_dir("l")}`);
 print(`list_dir: ${fs::list_dir("d")} ${fs::list_dir("f") ?? "none"} ${fs::list_dir("") ?? "none"}`);
 print(`readlink: ${fs::readlink("link")} ${fs::readlink("broken")} ${fs::readlink("f") ?? "none"}`);
@@ -68,13 +70,25 @@ print(`mktemp missing dir: ${fs::mktemp("x.") == ()}`);
 sh::setvar("TMPDIR", "");
 let ttmp = fs::mktemp("luish-test.");
 print(`mktemp empty TMPDIR: ${ttmp.starts_with("/tmp/luish-test.")} ${fs::remove(ttmp)}`);
+
+// mkdir_p, rename, mktemp_dir.
+sh::setvar("TMPDIR", home + "/tmp");
+print(`mkdir_p: ${fs::mkdir_p("deep/one/two")} ${fs::is_dir("deep/one/two")} ${fs::mkdir_p("deep/one/two")} ${fs::mkdir_p("f")} ${fs::mkdir_p("")}`);
+let td = fs::mktemp_dir("work.");
+let tdd = fs::mktemp_dir();
+print(`mktemp_dir: ${fs::is_dir(td)} ${td.starts_with(home + "/tmp/work.")} ${tdd.starts_with(home + "/tmp/luish.")} ${sh::capture(["stat", "-c", "%a", td]).out}`);
+print(`mktemp_dir bad: ${fs::mktemp_dir("a/b") == ()}`);
+let src = td + "/a";
+let dst = "deep/one/two/moved";
+fs::write_file(src, "payload");
+print(`rename: ${fs::rename(src, dst)} ${!fs::exists(src)} ${fs::read_file(dst)} ${fs::rename("no-such-file", dst)} ${fs::rename("", dst)}`);
 P
 mkdir tmp
 __luish_internal plugin load ./fs.rhai
 echo "load: $?"
 [ "$BIN" = "$(printf 'x\377y')" ] && echo "binary contents"
 cat > nul.rhai <<'P'
-for f in [|| fs::exists("a\x00b"), || fs::mktemp("a\x00b"), || fs::write_file("a\x00b", "x"), || fs::remove("a\x00b")] {
+for f in [|| fs::exists("a\x00b"), || fs::mktemp("a\x00b"), || fs::mktemp_dir("a\x00b"), || fs::write_file("a\x00b", "x"), || fs::remove("a\x00b"), || fs::mkdir_p("a\x00b"), || fs::rename("a\x00b", "c")] {
     try { f.call(); } catch (e) { print(`nul: ${e}`); }
 }
 P

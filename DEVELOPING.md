@@ -1534,7 +1534,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   `O_CLOEXEC`, mode `0600`, `O_CREAT | O_EXCL`) in `$TMPDIR` (falling back to `/tmp` when unset or empty), rejecting
   prefixes containing `/` and closing the fd before returning the path (or `()` on error); **`fs::write_file`** writes
   via `std::fs::write` (preserving an existing file's mode and round-tripping escaped bytes through `to_bytes`) and
-  **`fs::remove`** unlinks a single file via `std::fs::remove_file`, both returning `bool`. Test: `tests/plugins/fs.sh`.
+  **`fs::remove`** unlinks a single file via `std::fs::remove_file`, both returning `bool`. **`fs::read_file`** (and
+  `json::read_file`/`toml::read_file` via `fs::read`) opens with `O_NONBLOCK` and checks `S_IFREG` via `fstat` so FIFOs
+  and non-regular files return `()` without blocking, and accepts an optional `max_bytes` cap. **`fs::mkdir_p`**,
+  **`fs::rename`**, and **`fs::mktemp_dir`** (`sys::mkdtemp`, mode `0700`, rejecting `/` in prefix) complete safe
+  PATH-independent persistence. Test: `tests/plugins/fs.sh`.
 - **`json::parse` and `json::read_file`** (`plugins/json.rs`): a zero-dependency RFC 8259 parser directly into
   `rhai::Dynamic` (objects as `Map`, arrays as `Array`, integers fitting `i64` as `i64`, other finite numbers as `f64`,
   booleans as `bool`, `null` as `()`), capped at 128 levels of nesting. Unlike Rhai's `parse_json`, any JSON value is

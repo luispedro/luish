@@ -505,10 +505,13 @@ that doesn't exist gives `false` or `()` (use `??` for a default), not an error.
 | `fs::size(path)` | The size in bytes, or `()` |
 | `fs::mtime(path)` | The modification time, in seconds since 1970, or `()` |
 | `fs::newer(a, b)`, `fs::older(a, b)` | Whether `a` was modified after (before) `b`. A file that exists is newer than one that doesn't, as in `make`, so `fs::newer(source, cache)` is true when the cache is missing |
-| `fs::read_file(path)` | The file's contents, or `()` if it can't be read |
+| `fs::read_file(path)`, `fs::read_file(path, max_bytes)` | The regular file's contents (at most `max_bytes` bytes when given), or `()` if it can't be read or isn't a regular file (never blocks on FIFOs) |
 | `fs::write_file(path, text)` | Write `text` to `path` (creating or truncating it), returning `true` or `false` |
 | `fs::remove(path)` | Remove a single file (never a directory), returning `true` or `false` |
+| `fs::mkdir_p(path)` | Create `path` and any missing parent directories, returning `true` or `false` |
+| `fs::rename(from, to)` | Rename `from` to `to` (useful with `fs::mktemp` and `fs::write_file` for atomic updates), returning `true` or `false` |
 | `fs::mktemp(prefix)`, `fs::mktemp()` | Create a `0600` temporary file in `$TMPDIR` (or `/tmp` if unset or empty) with `O_CREAT \| O_EXCL` whose name starts with `prefix` (default `"luish."`; must not contain `/`), and return its path, or `()` on error |
+| `fs::mktemp_dir(prefix)`, `fs::mktemp_dir()` | Create a `0700` temporary directory in `$TMPDIR` (or `/tmp` if unset or empty) whose name starts with `prefix` (default `"luish."`; must not contain `/`), and return its path, or `()` on error |
 | `fs::list_dir(path)` | The names in a directory, sorted, without `.` and `..`, or `()` if it can't be read |
 | `fs::readlink(path)` | Where a symbolic link points, or `()` |
 | `fs::realpath(path)` | The absolute path of the file, with every symbolic link (in the file's name and in its directories), `.` and `..` resolved, as `realpath`; `()` if it doesn't exist |

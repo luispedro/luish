@@ -202,6 +202,21 @@ pub fn mkstemp(prefix: &[u8]) -> Result<(i32, Vec<u8>), i32> {
     Ok((fd, template))
 }
 
+/// Creates a directory named `prefix` followed by six random characters,
+/// with mode 0700 (`mkdtemp`). Returns its path.
+#[cfg(feature = "plugins")]
+pub fn mkdtemp(prefix: &[u8]) -> Result<Vec<u8>, i32> {
+    let mut template = prefix.to_vec();
+    template.extend_from_slice(b"XXXXXX\0");
+    // SAFETY: template is a writable, NUL-terminated buffer.
+    let p = unsafe { libc::mkdtemp(template.as_mut_ptr() as *mut libc::c_char) };
+    if p.is_null() {
+        return Err(errno());
+    }
+    template.pop();
+    Ok(template)
+}
+
 pub fn unlink(path: &[u8]) {
     let c = cstr(path);
     // SAFETY: valid path.

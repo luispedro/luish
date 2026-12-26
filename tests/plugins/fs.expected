@@ -15,6 +15,8 @@ newer: true false true false false
 older: true false true false
 read_file: hello
 none none
+read_file fifo/capped: true hel true
+read_file neg: read_file: max_bytes must not be negative: -1
 list_dir: [".hidden", "a", "b", "bin\u{10ffff}", "dir"]
 list_dir: ["sub"] none none
 readlink: f nowhere none
@@ -41,8 +43,15 @@ remove: true false false false
 remove link: true false true
 mktemp missing dir: true
 mktemp empty TMPDIR: true true
+mkdir_p: true true true false false
+mktemp_dir: true true true 700
+mktemp_dir bad: true
+rename: true true payload false false
 load: 0
 binary contents
+nul: string contains a NUL byte
+nul: string contains a NUL byte
+nul: string contains a NUL byte
 nul: string contains a NUL byte
 nul: string contains a NUL byte
 nul: string contains a NUL byte

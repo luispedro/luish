@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use rhai::{Array, Dynamic, Module};
 
 use super::bytes::{to_bytes, to_str};
-use super::rhai::{RhaiResult, to_shell, with_shell};
+use super::rhai::{RhaiResult, error, to_shell, with_shell};
 use crate::sys;
 
 fn file_type(st: &libc::stat) -> libc::mode_t {
@@ -41,9 +41,48 @@ fn newer(a: &[u8], b: &[u8]) -> bool {
     mtime(a) > mtime(b)
 }
 
-/// Reads a whole file, or `None` if it can't be read.
+/// Reads a regular file (up to `limit` bytes if given), opening with
+/// `O_NONBLOCK` and checking `fstat` so FIFOs, sockets and devices never
+/// block or fail awkwardly. Returns `None` if it cannot be read or is not
+/// a regular file.
+pub fn read_capped(path: &[u8], limit: Option<usize>) -> Option<Vec<u8>> {
+    if path.is_empty() {
+        return None;
+    }
+    let fd = sys::open(path, libc::O_RDONLY | libc::O_NONBLOCK, 0).ok()?;
+    let st = sys::fstat(fd);
+    let Some(st) = st.filter(|st| file_type(st) == libc::S_IFREG) else {
+        sys::close(fd);
+        return None;
+    };
+    let mut out = Vec::new();
+    if st.st_size > 0 {
+        let hint = (st.st_size as usize).min(limit.unwrap_or(64 << 20)).min(64 << 20);
+        out.reserve(hint);
+    }
+    let mut buf = [0u8; 8192];
+    loop {
+        let want = match limit {
+            Some(max) if out.len() >= max => break,
+            Some(max) => (max - out.len()).min(buf.len()),
+            None => buf.len(),
+        };
+        match sys::read(fd, &mut buf[..want], false) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(_) => {
+                sys::close(fd);
+                return None;
+            }
+        }
+    }
+    sys::close(fd);
+    Some(out)
+}
+
+/// Reads a whole regular file, or `None` if it can't be read.
 pub fn read(path: &[u8]) -> Option<Vec<u8>> {
-    std::fs::read(std::ffi::OsStr::from_bytes(path)).ok()
+    read_capped(path, None)
 }
 
 /// The directory to start from: `dir`, or the current directory, made
@@ -97,13 +136,10 @@ fn find_up(name: &str, dir: Option<&str>) -> RhaiResult<Dynamic> {
     }
 }
 
-/// Creates a `0600` temporary file in `$TMPDIR` (or `/tmp` when unset or
-/// empty) with `O_CREAT | O_EXCL` (`mkostemp`) and returns its path, or `()`
-/// on error. Rejects prefixes containing `/` so files cannot escape `$TMPDIR`.
-fn mktemp(prefix: &str) -> RhaiResult<Dynamic> {
+fn tmpdir_template(prefix: &str) -> RhaiResult<Option<Vec<u8>>> {
     let prefix = to_shell(prefix)?;
     if prefix.contains(&b'/') {
-        return Ok(Dynamic::UNIT);
+        return Ok(None);
     }
     let dir = with_shell(|sh| {
         Ok(sh
@@ -111,12 +147,34 @@ fn mktemp(prefix: &str) -> RhaiResult<Dynamic> {
             .filter(|d| !d.is_empty())
             .unwrap_or_else(|| b"/tmp".to_vec()))
     })?;
-    let template = join(&dir, &prefix);
+    Ok(Some(join(&dir, &prefix)))
+}
+
+/// Creates a `0600` temporary file in `$TMPDIR` (or `/tmp` when unset or
+/// empty) with `O_CREAT | O_EXCL` (`mkostemp`) and returns its path, or `()`
+/// on error. Rejects prefixes containing `/` so files cannot escape `$TMPDIR`.
+fn mktemp(prefix: &str) -> RhaiResult<Dynamic> {
+    let Some(template) = tmpdir_template(prefix)? else {
+        return Ok(Dynamic::UNIT);
+    };
     match sys::mkstemp(&template) {
         Ok((fd, path)) => {
             sys::close(fd);
             Ok(to_str(&path).into())
         }
+        Err(_) => Ok(Dynamic::UNIT),
+    }
+}
+
+/// Creates a `0700` temporary directory in `$TMPDIR` (or `/tmp` when unset
+/// or empty) with `mkdtemp` and returns its path, or `()` on error. Rejects
+/// prefixes containing `/` so directories cannot escape `$TMPDIR`.
+fn mktemp_dir(prefix: &str) -> RhaiResult<Dynamic> {
+    let Some(template) = tmpdir_template(prefix)? else {
+        return Ok(Dynamic::UNIT);
+    };
+    match sys::mkdtemp(&template) {
+        Ok(path) => Ok(to_str(&path).into()),
         Err(_) => Ok(Dynamic::UNIT),
     }
 }
@@ -136,6 +194,34 @@ fn write_file(path: &str, text: &str) -> RhaiResult<bool> {
 fn remove(path: &str) -> RhaiResult<bool> {
     let path = to_shell(path)?;
     Ok(std::fs::remove_file(std::ffi::OsStr::from_bytes(&path)).is_ok())
+}
+
+/// Creates `path` and any missing parent directories, returning `true` on
+/// success and `false` on error.
+fn mkdir_p(path: &str) -> RhaiResult<bool> {
+    let path = to_shell(path)?;
+    if path.is_empty() {
+        return Ok(false);
+    }
+    Ok(std::fs::create_dir_all(std::ffi::OsStr::from_bytes(&path)).is_ok())
+}
+
+/// Renames `from` to `to`, returning `true` on success and `false` on error.
+fn rename(from: &str, to: &str) -> RhaiResult<bool> {
+    let from = to_shell(from)?;
+    let to = to_shell(to)?;
+    if from.is_empty() || to.is_empty() {
+        return Ok(false);
+    }
+    Ok(std::fs::rename(std::ffi::OsStr::from_bytes(&from), std::ffi::OsStr::from_bytes(&to)).is_ok())
+}
+
+fn read_file_capped(path: &str, max_bytes: i64) -> RhaiResult<Dynamic> {
+    if max_bytes < 0 {
+        return error(format!("read_file: max_bytes must not be negative: {max_bytes}"));
+    }
+    let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    Ok(read_capped(&to_shell(path)?, Some(limit)).map_or(Dynamic::UNIT, |t| to_str(&t).into()))
 }
 
 pub fn module() -> Module {
@@ -163,10 +249,15 @@ pub fn module() -> Module {
     m.set_native_fn("read_file", |p: &str| {
         Ok(read(&to_shell(p)?).map_or(Dynamic::UNIT, |t| to_str(&t).into()))
     });
+    m.set_native_fn("read_file", read_file_capped);
     m.set_native_fn("write_file", write_file);
     m.set_native_fn("remove", remove);
+    m.set_native_fn("mkdir_p", mkdir_p);
+    m.set_native_fn("rename", rename);
     m.set_native_fn("mktemp", || mktemp("luish."));
     m.set_native_fn("mktemp", mktemp);
+    m.set_native_fn("mktemp_dir", || mktemp_dir("luish."));
+    m.set_native_fn("mktemp_dir", mktemp_dir);
     m.set_native_fn("list_dir", |p: &str| {
         let p = to_shell(p)?;
         // `read_dir` takes "" as the current directory.
