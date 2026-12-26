@@ -616,7 +616,11 @@ pub fn is_library(path: &[u8]) -> bool {
     if !bytes.windows(7).any(|w| w == b"library") {
         return false;
     }
-    let Some(mut root) = std::str::from_utf8(&bytes).ok().and_then(|t| toml_span::parse(t).ok()) else {
+    let Some(mut root) = std::str::from_utf8(&bytes)
+        .ok()
+        .filter(|t| crate::config::toml_within_depth_limit(t, crate::config::TOML_MAX_DEPTH))
+        .and_then(|t| toml_span::parse(t).ok())
+    else {
         return false;
     };
     match root.take() {

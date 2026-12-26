@@ -878,6 +878,9 @@ fn with_toml_text<R>(bytes: &[u8], shown: &[u8], f: impl FnOnce(&str, Table<'_>)
         msg,
     };
     let text = std::str::from_utf8(bytes).map_err(|_| problem(0, "not valid UTF-8".into()))?;
+    if !crate::config::toml_within_depth_limit(text, crate::config::TOML_MAX_DEPTH) {
+        return Err(problem(0, "TOML nested too deeply".into()));
+    }
     let mut root = toml_span::parse(text).map_err(|e| problem(e.span.start, e.to_string()))?;
     match root.take() {
         ValueInner::Table(t) => Ok(Some(f(text, t))),

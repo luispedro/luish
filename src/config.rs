@@ -317,6 +317,117 @@ fn shared_table(
 
 /// Reads the TOML file at `path`, if there is one, and calls `f` with each
 /// top-level key, in the file's order, and a function that reports errors.
+/// Maximum nesting depth accepted before handing text to `toml_span::parse`,
+/// which recurses on inline tables, arrays, and dotted keys without its own
+/// depth bound.
+pub(crate) const TOML_MAX_DEPTH: usize = 128;
+
+/// Checks that `[` / `{` nesting and dotted key paths outside strings and
+/// comments stay within `max_depth`, preventing stack overflow in
+/// `toml_span::parse` (and when dropping its `ValueInner::Table` tree).
+pub(crate) fn toml_within_depth_limit(src: &str, max_depth: usize) -> bool {
+    let b = src.as_bytes();
+    let mut i = 0;
+    let mut brace_depth: usize = 0;
+    let mut active_dots: usize = 0;
+    let mut cur_dots: usize = 0;
+    let mut dot_stack: Vec<usize> = Vec::new();
+    let limit = max_depth + 4;
+    while i < b.len() {
+        match b[i] {
+            b'#' => {
+                i += 1;
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'"' if b[i..].starts_with(b"\"\"\"") => {
+                i += 3;
+                while i < b.len() {
+                    if b[i] == b'\\' {
+                        i = (i + 2).min(b.len());
+                    } else if b[i..].starts_with(b"\"\"\"") {
+                        let start = i;
+                        while i < b.len() && b[i] == b'"' && i - start < 5 {
+                            i += 1;
+                        }
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'\n' {
+                    if b[i] == b'\\' {
+                        i = (i + 2).min(b.len());
+                    } else if b[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'\'' if b[i..].starts_with(b"'''") => {
+                i += 3;
+                while i < b.len() {
+                    if b[i..].starts_with(b"'''") {
+                        let start = i;
+                        while i < b.len() && b[i] == b'\'' && i - start < 5 {
+                            i += 1;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while i < b.len() && b[i] != b'\n' {
+                    if b[i] == b'\'' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'.' => {
+                cur_dots += 1;
+                if brace_depth + active_dots + cur_dots > limit {
+                    return false;
+                }
+                i += 1;
+            }
+            b'[' | b'{' => {
+                dot_stack.push(cur_dots);
+                active_dots += cur_dots;
+                cur_dots = 0;
+                brace_depth += 1;
+                if brace_depth + active_dots > limit {
+                    return false;
+                }
+                i += 1;
+            }
+            b']' | b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                cur_dots = 0;
+                if let Some(d) = dot_stack.pop() {
+                    active_dots -= d;
+                }
+                i += 1;
+            }
+            b',' | b'\n' | b'\r' => {
+                cur_dots = 0;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
 /// A file that isn't TOML is reported if `syntax`.
 fn read(
     sh: &mut Shell,
@@ -334,6 +445,12 @@ fn read(
         }
         return;
     };
+    if !toml_within_depth_limit(text, TOML_MAX_DEPTH) {
+        if syntax {
+            err(sh, 0, "TOML nested too deeply");
+        }
+        return;
+    }
     let mut root = match toml_span::parse(text) {
         Ok(root) => root,
         Err(e) => {
@@ -356,6 +473,9 @@ pub(crate) fn fuzz(data: &[u8]) {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
+    if !toml_within_depth_limit(text, TOML_MAX_DEPTH) {
+        return;
+    }
     let Ok(mut root) = toml_span::parse(text) else {
         return;
     };

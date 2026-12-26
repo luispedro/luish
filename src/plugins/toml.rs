@@ -12,114 +12,7 @@ use super::rhai::{RhaiResult, to_shell};
 
 /// Maximum nesting depth of tables and arrays, to prevent stack overflow on
 /// malicious or malformed input.
-const MAX_DEPTH: usize = 128;
-
-/// Checks that `[` / `{` nesting and dotted key paths outside strings and
-/// comments stay within `MAX_DEPTH`, since `toml_span::parse` (and dropping
-/// its `ValueInner::Table` tree) recurses on inline tables, arrays, and
-/// dotted keys without its own depth bound.
-fn within_depth_limit(src: &str) -> bool {
-    let b = src.as_bytes();
-    let mut i = 0;
-    let mut brace_depth: usize = 0;
-    let mut active_dots: usize = 0;
-    let mut cur_dots: usize = 0;
-    let mut dot_stack: Vec<usize> = Vec::new();
-    let limit = MAX_DEPTH + 4;
-    while i < b.len() {
-        match b[i] {
-            b'#' => {
-                i += 1;
-                while i < b.len() && b[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'"' if b[i..].starts_with(b"\"\"\"") => {
-                i += 3;
-                while i < b.len() {
-                    if b[i] == b'\\' {
-                        i = (i + 2).min(b.len());
-                    } else if b[i..].starts_with(b"\"\"\"") {
-                        let start = i;
-                        while i < b.len() && b[i] == b'"' && i - start < 5 {
-                            i += 1;
-                        }
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'"' => {
-                i += 1;
-                while i < b.len() && b[i] != b'\n' {
-                    if b[i] == b'\\' {
-                        i = (i + 2).min(b.len());
-                    } else if b[i] == b'"' {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'\'' if b[i..].starts_with(b"'''") => {
-                i += 3;
-                while i < b.len() {
-                    if b[i..].starts_with(b"'''") {
-                        let start = i;
-                        while i < b.len() && b[i] == b'\'' && i - start < 5 {
-                            i += 1;
-                        }
-                        break;
-                    }
-                    i += 1;
-                }
-            }
-            b'\'' => {
-                i += 1;
-                while i < b.len() && b[i] != b'\n' {
-                    if b[i] == b'\'' {
-                        i += 1;
-                        break;
-                    }
-                    i += 1;
-                }
-            }
-            b'.' => {
-                cur_dots += 1;
-                if brace_depth + active_dots + cur_dots > limit {
-                    return false;
-                }
-                i += 1;
-            }
-            b'[' | b'{' => {
-                dot_stack.push(cur_dots);
-                active_dots += cur_dots;
-                cur_dots = 0;
-                brace_depth += 1;
-                if brace_depth + active_dots > limit {
-                    return false;
-                }
-                i += 1;
-            }
-            b']' | b'}' => {
-                brace_depth = brace_depth.saturating_sub(1);
-                cur_dots = 0;
-                if let Some(d) = dot_stack.pop() {
-                    active_dots -= d;
-                }
-                i += 1;
-            }
-            b',' | b'\n' | b'\r' => {
-                cur_dots = 0;
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    true
-}
+const MAX_DEPTH: usize = crate::config::TOML_MAX_DEPTH;
 
 fn to_dynamic(mut val: Value<'_>, depth: usize) -> Option<Dynamic> {
     match val.take() {
@@ -153,7 +46,7 @@ fn to_dynamic(mut val: Value<'_>, depth: usize) -> Option<Dynamic> {
 /// Parses a TOML document into a Rhai map, returning `None` on any syntax
 /// error or excessive nesting.
 pub fn parse(src: &str) -> Option<Dynamic> {
-    if !within_depth_limit(src) {
+    if !crate::config::toml_within_depth_limit(src, MAX_DEPTH) {
         return None;
     }
     let root = toml_span::parse(src).ok()?;
