@@ -251,6 +251,7 @@ impl JobTable {
             job.state = JobState::Running;
             job.stop_status = None;
             job.changed = true;
+            self.make_current(i, false);
         } else if state != JobState::Running {
             job.changed = true;
             if job.state != state {
@@ -616,10 +617,10 @@ impl Shell {
         if self.job_warning != 0 {
             return false;
         }
+        self.reap_jobs();
         let (mut out, next) = match self.jobs.order().first() {
             Some(&i) if self.jobs.get(i).state == JobState::Stopped => (String::from("You have stopped jobs:\n"), "fg"),
             Some(_) if self.jobctl() && self.opt(crate::options::Opt::CheckRunningJobs) => {
-                self.reap_jobs();
                 let jobs = &self.jobs;
                 let running = |&i: &usize| jobs.get(i).state == JobState::Running && !jobs.get(i).nohup;
                 if !jobs.order().iter().any(running) {
@@ -629,7 +630,6 @@ impl Shell {
             }
             _ => return false,
         };
-        self.reap_jobs();
         for i in self.jobs.order().to_vec() {
             out.push_str(&self.show_job(i, ShowMode::Normal));
         }
@@ -750,5 +750,24 @@ impl Shell {
             let _ = sys::kill(-pgid, libc::SIGCONT);
         }
         if foreground { self.wait_job(i) } else { 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continued_job_moves_behind_stopped_jobs() {
+        let mut t = JobTable::default();
+        let j1 = t.add(Job::new(vec![(1001, "sleep 10".into())], true, false), true);
+        let j2 = t.add(Job::new(vec![(1002, "sleep 20".into())], true, false), true);
+        t.record(1001, WaitStatus::Stopped(libc::SIGTSTP));
+        t.record(1002, WaitStatus::Stopped(libc::SIGTSTP));
+        assert_eq!(t.order(), &[j2, j1]);
+        // External SIGCONT on j2 must move j2 behind still-stopped j1.
+        t.record(1002, WaitStatus::Continued);
+        assert_eq!(t.get(j2).state, JobState::Running);
+        assert_eq!(t.order(), &[j1, j2]);
     }
 }
