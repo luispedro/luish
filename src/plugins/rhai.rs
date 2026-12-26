@@ -226,8 +226,9 @@ fn enter<R>(sh: &mut Shell, id: u32, f: impl FnOnce() -> R) -> Result<R, Flow> {
     let prev_sh = SHELL.replace(sh as *mut Shell);
     let prev_id = CURRENT.replace(id);
     // Only the outermost call is measured, so that a nested one (through
-    // `sh::run`) isn't reported twice.
-    let rss = prev_sh.is_null().then(sys::max_rss);
+    // `sh::run`, which nulls `SHELL`) keeps the outer `RSS_LIMIT` and isn't
+    // reported twice.
+    let rss = RSS_LIMIT.get().is_none().then(sys::max_rss);
     let prev_rss_limit = match rss {
         Some(before) => RSS_LIMIT.replace(Some(before.saturating_add(MEMORY_LIMIT))),
         None => RSS_LIMIT.get(),
@@ -2660,6 +2661,22 @@ mod tests {
             .unwrap_err();
         RSS_LIMIT.set(prev);
         assert_eq!(stopped(&err).as_deref(), Some(MEMORY_EXCEEDED));
+    }
+
+    #[test]
+    fn nested_enter_via_with_shell_keeps_outer_rss_limit() {
+        let mut sh = Shell::new();
+        let seen = enter(&mut sh, 1, || {
+            RSS_LIMIT.set(Some(42));
+            with_shell(|inner_sh| {
+                let inner_limit = enter(inner_sh, 2, || RSS_LIMIT.get()).unwrap();
+                Ok(inner_limit)
+            })
+            .unwrap()
+        })
+        .unwrap();
+        assert_eq!(seen, Some(42));
+        assert_eq!(RSS_LIMIT.get(), None);
     }
 
     #[test]
