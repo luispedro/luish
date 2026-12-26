@@ -556,8 +556,7 @@ fn check_spec_at(spec, prefix) {
     for o in t.opts {
         let matched = o.names.filter(|n| own_values.contains(n));
         if matched.len() > 1 {
-            let joined = matched.reduce(|a, b| if a == "" { b } else { a + ", " + b }, "");
-            out.push(`${prefix}option ${o.names[0]} has multiple entries in values (${joined})`);
+            out.push(`${prefix}option ${o.names[0]} has multiple entries in values (${matched.join(", ")})`);
         }
         if (o.arg || o.optional) && spec.guess_values != true && lookup_value(spec, o) == () {
             out.push(`${prefix}value-taking option ${o.names[0]} is missing from values`);

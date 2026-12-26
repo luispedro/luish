@@ -50,7 +50,7 @@ fn units(cur, words, ctx, loaded, suffix) {
             continue;
         }
         seen[u] = true;
-        out.push(#{value: u, desc: w.extract(4).reduce(|s, x| if s == "" { x } else { s + " " + x }, "")});
+        out.push(#{value: u, desc: w.extract(4).join(" ")});
     }
     if loaded {
         return out;
@@ -214,9 +214,10 @@ fn output_modes() {
 }
 
 fn systemctl() {
-    let units = #{args: ["system:units"]};
     let loaded = #{args: ["system:loaded"]};
+    let none = #{args: ["none"]};
     #{
+        args: ["system:units"],
         opts: `
             -h, --help  show the help
             --version  show the package version
@@ -376,28 +377,19 @@ fn systemctl() {
             suspend-then-hibernate  suspend the system, then hibernate it
         `,
         subs: #{
-            "list-units": #{args: ["none"]},
-            "list-automounts": #{args: ["none"]},
-            "list-paths": #{args: ["none"]},
-            "list-sockets": #{args: ["none"]},
-            "list-timers": #{args: ["none"]},
+            "list-units": none,
+            "list-automounts": none,
+            "list-paths": none,
+            "list-sockets": none,
+            "list-timers": none,
             "is-active": loaded,
             "is-failed": loaded,
-            status: units,
-            show: units,
-            cat: units,
-            help: units,
-            "list-dependencies": units,
-            start: units,
             stop: loaded,
             reload: loaded,
-            restart: units,
             "try-restart": loaded,
-            "reload-or-restart": units,
             "try-reload-or-restart": loaded,
             isolate: #{args: ["system:targets"]},
             kill: loaded,
-            clean: units,
             freeze: loaded,
             thaw: loaded,
             "set-property": #{args: ["system:units", "none"]},
@@ -409,33 +401,41 @@ fn systemctl() {
             "service-log-target": #{args: ["system:loaded", ["console", "kmsg", "journal", "syslog"]]},
             "reset-failed": loaded,
             whoami: #{args: ["pids"]},
-            "list-unit-files": #{args: ["none"]},
-            enable: units,
-            disable: units,
-            reenable: units,
-            preset: units,
-            "preset-all": #{args: ["none"]},
-            "is-enabled": units,
-            mask: units,
-            unmask: units,
-            revert: units,
+            "list-unit-files": none,
+            "preset-all": none,
+            link: #{args: ["files"]},
             "add-wants": #{args: ["system:targets", "system:units"]},
             "add-requires": #{args: ["system:targets", "system:units"]},
-            edit: units,
-            "get-default": #{args: ["none"]},
+            "get-default": none,
             "set-default": #{args: ["system:targets", "none"]},
-            "list-machines": #{args: ["none"]},
-            "list-jobs": #{args: ["none"]},
-            cancel: #{args: ["none"]},
-            "show-environment": #{args: ["none"]},
-            "set-environment": #{args: ["none"]},
+            "list-machines": none,
+            "list-jobs": none,
+            cancel: none,
+            "show-environment": none,
+            "set-environment": none,
             "unset-environment": #{args: ["system:manager_env"]},
-            "import-environment": #{args: ["none"]},
-            "daemon-reload": #{args: ["none"]},
-            "daemon-reexec": #{args: ["none"]},
+            "import-environment": none,
+            "daemon-reload": none,
+            "daemon-reexec": none,
             "log-level": #{args: [["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"], "none"]},
             "log-target": #{args: [["console", "kmsg", "journal", "journal-or-kmsg", "syslog", "null"], "none"]},
             "service-watchdogs": #{args: [["yes", "no"], "none"]},
+            "is-system-running": none,
+            "default": none,
+            rescue: none,
+            emergency: none,
+            halt: none,
+            poweroff: none,
+            reboot: none,
+            kexec: none,
+            "soft-reboot": none,
+            exit: none,
+            "switch-root": #{args: ["dirs", "files"]},
+            sleep: none,
+            suspend: none,
+            hibernate: none,
+            "hybrid-sleep": none,
+            "suspend-then-hibernate": none,
         },
     }
 }

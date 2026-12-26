@@ -328,13 +328,8 @@ fn colours() {
 // A word of a style's value (which may be several words in one argument,
 // as in 'italic bright-black').
 fn style_value(cur) {
-    let prefix = "";
-    let space = cur.index_of(" ");
-    while space >= 0 {
-        prefix = cur.sub_string(0, space + 1);
-        let next = cur.sub_string(space + 1).index_of(" ");
-        space = if next < 0 { -1 } else { space + 1 + next };
-    }
+    let space = cur.last_index_of(" ");
+    let prefix = if space < 0 { "" } else { cur.sub_string(0, space + 1) };
     let word = cur.sub_string(prefix.len());
     for p in ["bg:", "ul:"] {
         if word.starts_with(p) {

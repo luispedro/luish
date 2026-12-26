@@ -93,11 +93,6 @@ fn spec(path) {
 // The spec of the subcommand `word` of `path`, read from its help, or () if
 // it has neither options nor subcommands.
 fn sub(path, word, how) {
-    if how.help_command == true && word == "help" {
-        let names = lib::parse_commands(lib::help_spec(text(path, how)).commands ?? "")
-            .map(|c| #{value: c.names[0], desc: c.desc});
-        return #{args: [names, "none"]};
-    }
     let s = spec(path + " " + word, how);
     if s.opts == "" && s.commands == () {
         return ();

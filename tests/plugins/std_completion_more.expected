@@ -370,7 +370,6 @@ demo
 status 0
 --- cargo build -F fast,
 fast,default 
-fast,fast 
 fast,simd 
 status 0
 --- cargo build --profile 

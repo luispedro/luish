@@ -98,19 +98,21 @@ fn cargo_targets(kind) {
     out
 }
 
-// The features of the package, after the last comma.
+// The features of the package, after the last comma or space, excluding
+// features already present.
 fn cargo_features(cur) {
     let m = manifest();
     let feats = if m == () { [] } else { (m["features"] ?? #{}).keys() };
-    let comma = -1;
-    let k = 0;
-    for c in cur.chars() {
-        if c == ',' || c == ' ' {
-            comma = k;
-        }
-        k += 1;
+    let comma = cur.last_index_of(",");
+    let space = cur.last_index_of(" ");
+    let sep = if comma > space { comma } else { space };
+    if sep < 0 {
+        return #{prefix: "", candidates: feats};
     }
-    #{prefix: cur.sub_string(0, comma + 1), candidates: feats}
+    let head = cur.sub_string(0, sep);
+    head.replace(",", " ");
+    let given = head.split();
+    #{prefix: cur.sub_string(0, sep + 1), candidates: feats.filter(|f| !(f in given))}
 }
 
 // The dependencies of the package.
@@ -168,9 +170,7 @@ fn rust_components() {
     for line in r.out.split("\n") {
         let w = line.split();
         if !w.is_empty() {
-            let desc = w.extract(1).reduce(|a, b| a + " " + b, "");
-            desc.trim();
-            out.push(#{value: w[0], desc: desc});
+            out.push(#{value: w[0], desc: w.extract(1).join(" ")});
         }
     }
     out
@@ -298,8 +298,7 @@ fn cargo() {
         if w.is_empty() {
             continue;
         }
-        let desc = w.extract(1).reduce(|a, b| a + " " + b, "");
-        desc.trim();
+        let desc = w.extract(1).join(" ");
         if desc.starts_with("alias: ") {
             let target = desc.sub_string(7).split()[0];
             names[target] = (names[target] ?? [target]) + [w[0]];
@@ -321,7 +320,7 @@ fn cargo() {
     }
     let commands = "";
     for c in order {
-        commands += names[c].reduce(|a, b| if a == "" { b } else { a + ", " + b }, "") + "  " + (descs[c] ?? "") + "\n";
+        commands += names[c].join(", ") + "  " + (descs[c] ?? "") + "\n";
     }
     if commands != "" {
         s.commands = commands;

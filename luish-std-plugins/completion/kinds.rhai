@@ -411,9 +411,7 @@ fn remote(cur) {
     if cur.contains("/") || cur.starts_with(".") || cur.starts_with("~") {
         return files(cur, "");
     }
-    let r = files(cur, "");
-    r.candidates += hosts(cur, ":");
-    r
+    with_words(files(cur, ""), hosts(cur, ":"))
 }
 
 // The directories of the manual.

@@ -33,8 +33,8 @@ fn pacman_available(cur) {
 
 // The prefix of Homebrew.
 fn brew_prefix() {
-    let p = sh::getvar("HOMEBREW_PREFIX");
-    if p != () && p != "" {
+    let p = sh::env_or("HOMEBREW_PREFIX", "");
+    if p != "" {
         return p;
     }
     for d in ["/opt/homebrew", "/home/linuxbrew/.linuxbrew", "/usr/local"] {
@@ -59,8 +59,8 @@ fn brew_available(cur) {
     if cur == "" {
         return [];
     }
-    let cache = sh::getvar("HOMEBREW_CACHE");
-    let dirs = if cache != () && cache != "" {
+    let cache = sh::env_or("HOMEBREW_CACHE", "");
+    let dirs = if cache != "" {
         [cache]
     } else {
         [kinds::home() + "/Library/Caches/Homebrew", kinds::home() + "/.cache/Homebrew"]

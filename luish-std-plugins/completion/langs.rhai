@@ -23,8 +23,8 @@ fn python_packages(python) {
         let bin = kinds::split_dir(python)[0];
         prefixes.push(kinds::split_dir(bin.sub_string(0, bin.len() - 1))[0]);
     }
-    let venv = sh::getvar("VIRTUAL_ENV");
-    if venv != () && venv != "" {
+    let venv = sh::env_or("VIRTUAL_ENV", "");
+    if venv != "" {
         prefixes.push(venv + "/");
     }
     for p in prefixes {
@@ -105,14 +105,14 @@ fn pyproject_deps() {
 // The root of the conda installation.
 fn conda_root() {
     for v in ["CONDA_EXE", "MAMBA_EXE"] {
-        let exe = sh::getvar(v);
-        if exe != () && exe != "" {
+        let exe = sh::env_or(v, "");
+        if exe != "" {
             let bin = kinds::split_dir(exe)[0];
             return kinds::split_dir(bin.sub_string(0, bin.len() - 1))[0];
         }
     }
-    let root = sh::getvar("MAMBA_ROOT_PREFIX");
-    if root != () && root != "" {
+    let root = sh::env_or("MAMBA_ROOT_PREFIX", "");
+    if root != "" {
         return root + "/";
     }
     let conda = sh::which("conda") ?? sh::which("mamba");
@@ -152,8 +152,8 @@ fn conda_packages(words, ctx) {
         let root = conda_root();
         prefix = if root == () { () } else if name == "base" { root } else { root + "envs/" + name };
     }
-    prefix = prefix ?? sh::getvar("CONDA_PREFIX");
-    if prefix == () || prefix == "" {
+    prefix = prefix ?? sh::env_or("CONDA_PREFIX", "");
+    if prefix == "" {
         return [];
     }
     let out = [];
@@ -164,7 +164,7 @@ fn conda_packages(words, ctx) {
         // NAME-VERSION-BUILD.json
         let parts = f.sub_string(0, f.len() - 5).split("-");
         if parts.len() >= 3 {
-            out.push(parts.extract(0, parts.len() - 2).reduce(|a, b| if a == "" { b } else { a + "-" + b }, ""));
+            out.push(parts.extract(0, parts.len() - 2).join("-"));
         }
     }
     out
@@ -434,6 +434,7 @@ fn pip() {
     #{
         common: pip_general(),
         guess_values: true,
+        help_subcommand: true,
         values: #{
             "--keyring-provider": ["auto", "disabled", "import", "subprocess"],
             "--exists-action": ["switch", "ignore", "wipe", "backup", "abort"],
@@ -552,10 +553,6 @@ fn pip() {
                 `,
                 args: ["none"],
             },
-            help: #{args: [[
-                "install", "download", "uninstall", "freeze", "inspect", "list", "show", "check", "config", "search",
-                "cache", "index", "wheel", "hash", "completion", "debug",
-            ]]},
         },
     }
 }
@@ -818,6 +815,7 @@ fn npm() {
     #{
         common: npm_common(),
         guess_values: true,
+        help_subcommand: true,
         values: #{
             "--loglevel": ["silent", "error", "warn", "notice", "http", "info", "verbose", "silly"],
             "--omit": ["dev", "optional", "peer"], "--include": ["prod", "dev", "optional", "peer"],
@@ -933,9 +931,6 @@ fn npm() {
                 `},
             version: #{args: [[
                 "major", "minor", "patch", "premajor", "preminor", "prepatch", "prerelease", "from-git",
-            ]]},
-            help: #{args: [[
-                "install", "run", "test", "update", "uninstall", "publish", "config", "init", "exec", "ls",
             ]]},
         },
     }
