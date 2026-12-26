@@ -14,13 +14,18 @@ use super::rhai::{RhaiResult, to_shell};
 /// malicious or malformed input.
 const MAX_DEPTH: usize = 128;
 
-/// Checks that `[` / `{` nesting outside strings and comments stays within
-/// `MAX_DEPTH`, since `toml_span::parse` recurses on inline tables and arrays
-/// without its own depth bound.
+/// Checks that `[` / `{` nesting and dotted key paths outside strings and
+/// comments stay within `MAX_DEPTH`, since `toml_span::parse` (and dropping
+/// its `ValueInner::Table` tree) recurses on inline tables, arrays, and
+/// dotted keys without its own depth bound.
 fn within_depth_limit(src: &str) -> bool {
     let b = src.as_bytes();
     let mut i = 0;
-    let mut depth: usize = 0;
+    let mut brace_depth: usize = 0;
+    let mut active_dots: usize = 0;
+    let mut cur_dots: usize = 0;
+    let mut dot_stack: Vec<usize> = Vec::new();
+    let limit = MAX_DEPTH + 4;
     while i < b.len() {
         match b[i] {
             b'#' => {
@@ -81,15 +86,33 @@ fn within_depth_limit(src: &str) -> bool {
                     i += 1;
                 }
             }
+            b'.' => {
+                cur_dots += 1;
+                if brace_depth + active_dots + cur_dots > limit {
+                    return false;
+                }
+                i += 1;
+            }
             b'[' | b'{' => {
-                depth += 1;
-                if depth > MAX_DEPTH + 2 {
+                dot_stack.push(cur_dots);
+                active_dots += cur_dots;
+                cur_dots = 0;
+                brace_depth += 1;
+                if brace_depth + active_dots > limit {
                     return false;
                 }
                 i += 1;
             }
             b']' | b'}' => {
-                depth = depth.saturating_sub(1);
+                brace_depth = brace_depth.saturating_sub(1);
+                cur_dots = 0;
+                if let Some(d) = dot_stack.pop() {
+                    active_dots -= d;
+                }
+                i += 1;
+            }
+            b',' | b'\n' | b'\r' => {
+                cur_dots = 0;
                 i += 1;
             }
             _ => i += 1,
@@ -238,12 +261,17 @@ name = "helper"
     #[test]
     fn brackets_inside_strings_and_comments_do_not_trip_depth_limit() {
         let deep = "[".repeat(MAX_DEPTH * 2);
-        let doc = format!("# {deep}\na = \"{deep}\"\nb = '{deep}'\nc = \"\"\"\"{deep}\"\"\"\"\nd = ''''{deep}''''\n");
+        let dots = "a.".repeat(MAX_DEPTH * 2);
+        let floats = vec!["1.5"; MAX_DEPTH * 2].join(", ");
+        let doc = format!(
+            "# {deep} {dots}\na = \"{deep}\"\nb = '{deep}'\nc = \"\"\"\"{deep}\"\"\"\"\nd = ''''{deep}''''\n\"{dots}\" = [{floats}]\n"
+        );
         let m = parse(&doc).unwrap().cast::<Map>();
         assert_eq!(m["a"].clone().cast::<String>(), deep);
         assert_eq!(m["b"].clone().cast::<String>(), deep);
         assert_eq!(m["c"].clone().cast::<String>(), format!("\"{deep}\""));
         assert_eq!(m["d"].clone().cast::<String>(), format!("'{deep}'"));
+        assert_eq!(m[dots.as_str()].clone().cast::<Array>().len(), MAX_DEPTH * 2);
     }
 
     #[test]
@@ -272,7 +300,8 @@ name = "helper"
         assert!(parse(&too_deep).is_none());
         let huge = format!("a = {}{}", "[".repeat(5000), "]".repeat(5000));
         assert!(parse(&huge).is_none());
-        // Deep dotted key chain also hits MAX_DEPTH in to_dynamic.
+        // Deep dotted key chains and headers are rejected before toml_span::parse
+        // (avoiding stack overflow in recursive dotted-key insertion and Drop).
         let dotted = format!(
             "{} = 1",
             (0..MAX_DEPTH + 1)
@@ -281,5 +310,13 @@ name = "helper"
                 .join(".")
         );
         assert!(parse(&dotted).is_none());
+        let huge_dotted = format!("{}a = 1", "a.".repeat(50_000));
+        assert!(parse(&huge_dotted).is_none());
+        let huge_header = format!("[{}a]", "a.".repeat(50_000));
+        assert!(parse(&huge_header).is_none());
+        // Nested inline tables multiplying dotted-key depth are also bounded.
+        let chunk = format!("{}a = {{ ", "a.".repeat(80));
+        let nested_dotted = format!("{}{}x = 1{}", chunk, chunk, " }".repeat(2));
+        assert!(parse(&nested_dotted).is_none());
     }
 }
