@@ -14,7 +14,7 @@ at all.
 
 The simplest way to load plugins in every interactive shell is to list them in
 `config.toml`. The `[plugins.enabled]` table lists plugins that will be loaded
-when luish starts, while `plugins.available` lists plugins that can be loaded
+when luish starts, while `[plugins.available]` lists sources that can be loaded
 by name.
 
 ```toml
@@ -34,7 +34,7 @@ z = { gh = "bob/luish-z" }     # a source of its own
 | Key | Meaning |
 |---|---|
 | `gh = "OWNER/REPO"` | A repository on GitHub, the same as `git = "https://github.com/OWNER/REPO.git"` |
-| `git = "URL"` | A git repository: any URL that `git fetch` accepts, including `file://` and SSH ones |
+| `git = "URL"` | A git repository: any URL that `git fetch` accepts, including `file://` and SSH ones (except `ext::` and `fd::` helper transports). Git-fetched plugins' own manifests cannot declare `path` or local `git` URLs |
 | `path = "DIR"` | A local file or directory, used where it is. A leading `~` is the home directory, and a relative path is relative to the file that has it |
 | `branch`, `tag`, `rev`, `release` | At most one, for `gh` and `git`: which commit to use. `rev` is a full commit hash. `release = "luish"` takes the newest tag for this version of luish (see below). By default, the repository's default branch (its `HEAD`) |
 | `subdir = "DIR"` | Where in the repository (or `path`) the plugin or collection is |
@@ -101,7 +101,7 @@ it is.
 
 ### Fetching plugins: `plugin sync` and `plugins.lock`
 
-Plugins need to be fetch explicitly, by running `plugin sync`.
+Plugins need to be fetched explicitly, by running `plugin sync`.
 
 ```console
 $ plugin sync
@@ -115,7 +115,8 @@ Locking smarty-prompt at 8a1c0de (smarty-prompt)
 The first time `plugin sync` runs, it will create a `plugins.lock` file, which
 records the commit of each git source that was fetched. You can update plugins
 later with `plugin update`, which fetches the newest commit of the source
-and updates `plugins.lock`. Specify a plugin name to update only that one:
+and updates `plugins.lock`. Specify one or more git source names to update
+only those:
 
 ```console
 $ plugin update smarty-prompt
@@ -138,7 +139,8 @@ Update available: smarty-prompt 8a1c0de..3f00c2d (smarty-prompt)
 1 of 2 git sources can be updated (run plugin update)
 ```
 
-`plugin fetch` goes one step further: it downloads and installs the newest commits, as `plugin update` does, but
+`plugin fetch` goes one step further: it downloads and installs the newest commits, as `plugin update` does (also
+accepting one or more git source names), but
 leaves `plugins.lock` (and so the plugins your shells load) as it is. A later `plugin update` then moves the lock
 without having to download them, and `plugin update --offline` applies what the last `plugin fetch` found without
 asking the sources at all (so it works without a network, and doesn't pick up anything newer).
@@ -162,7 +164,7 @@ updated.
 To avoid asking the sources again so soon after a fetch, `plugin fetch` and `plugin update` take `--reuse=AGE`
 (`--reuse` alone is `--reuse=15m`): if the last `plugin fetch` of all the sources ran at most `AGE` ago, they use what
 it found, as `--offline` does (`plugin fetch` just repeats its report), and otherwise fetch. `AGE` is a number of
-seconds, or of minutes, hours, days or weeks with `m`, `h`, `d` or `w`.
+seconds (plain or with `s`), or of minutes, hours, days or weeks with `m`, `h`, `d` or `w`.
 
 On a terminal, the output is coloured with the colour scheme in use: the
 styles `plugin.name` (plugin and source names), `plugin.ok`, `plugin.update`,
@@ -213,7 +215,7 @@ next prompt.
 
 ## Standard plugins
 
-Luish includes a standard collection of plugins, called `std`. It is not
+luish includes a standard collection of plugins, called `std`. It is not
 enabled by default, but you can enable it in `config.toml`:
 
 ```toml
@@ -263,7 +265,7 @@ The `std` library is tied to the version of luish, so it is not affected by
     word has a letter (except with dnf, yum and zypper, whose lists are slow);
   - git: its commands, with their descriptions, and aliases, the options of
     each command, and its arguments: branches, tags, the end of a range
-    (`main..`), remotes, stashes, worktrees, and the files the command can act
+    (`main..`), remotes, stashes, worktrees, submodules, and the files the command can act
     on (modified and untracked files for `git add`, staged ones for `git
     restore --staged`, the tracked ones after a revision for `git diff` and
     with the revisions for `git log`, ...).
@@ -371,12 +373,12 @@ A plugin directory can have multiple files which luish uses the following ways:
 
 | File | Meaning |
 |---|---|
-| `plugin.toml` | Parsed first, to load dependencies, set options, aliases and key bindings, and define colour schemes. |
-| `init.lsh` | Next: sourced in the current shell (as with `.`). |
+| `plugin.toml` | Metadata (`[dependencies]`, `[available]`, `[plugin-options]`, `luish-version`, `library`) is read first to resolve dependencies and options; its interactive configuration tables (`[options]`, `[alias]`, `[bindkey]`, `[colorscheme]`, `[style]`) are applied later, after `init.lsh` and `extension.rhai` (in interactive shells only, so `[bindkey]` can bind widgets registered by `extension.rhai`). |
+| `init.lsh` | Sourced first when the plugin loads, in the current shell (as with `.`). |
 | `extension.rhai` | Next: the plugin's extension, which is loaded and run (see [](extensions.md)). |
-| `rc.lsh` | Next, as with `.`, but only in interactive shells (and their subshells). |
-| `post-rc.lsh` | Last, as `rc.lsh`, but after the startup files in `rc.d` (see [below](#after-the-startup-files-post-rc)) |
-| `prompt-vars.lsh` | Before each prompt, to set variables for `PS1` (see [below](#variables-for-the-prompt-prompt-varslsh)) |
+| `rc.lsh` | Next, after `plugin.toml`'s interactive tables, as with `.`, only in interactive shells (and their subshells). |
+| `post-rc.lsh` | Last, as `rc.lsh`, but after the startup files in `rc.d` (see [below](#after-the-startup-files-post-rc)). |
+| `prompt-vars.lsh` | Before each prompt, to set variables for `PS1` (see [below](#variables-for-the-prompt-prompt-varslsh)). |
 
 A directory needs at least one of them. Other directories (such as a repository's `docs` or `src`) are not plugins:
 in a collection, they are sub-collections if they hold plugins, and are ignored otherwise.
@@ -435,6 +437,9 @@ and records the sources in `plugins.lock`, so a change to `[available]` takes ef
 - Two enabled plugins that declare a source with the same name must give the same source. Otherwise it is an error
   (resolve it by defining that source in `config.toml`).
 - `std` can only be redefined in `config.toml`.
+- For security, a git-fetched plugin's `plugin.toml` cannot declare `path` or local `git` (`file://` or filesystem
+  path) sources in `[dependencies]` or `[available]`, and symlinks inside a git repository that are absolute or escape
+  the checkout root are rejected during extraction.
 
 
 `plugin.toml` can also set options and define aliases and key bindings, in
@@ -444,7 +449,7 @@ package a set of options that go together; they override those in
 `config.toml`, which is read first.
 
 ```toml
-[options]
+[options.editor]
 autosuggest = true
 [options.history]
 share = true
@@ -575,7 +580,8 @@ luish: ~/.config/luish/config.toml: line 3: proxy: needs luish 0.5 or later (thi
 ```
 
 The value is a version, `MAJOR`, `MAJOR.MINOR` or `MAJOR.MINOR.PATCH` (the missing numbers are 0); anything else is
-reported as an error in `plugin.toml`, and the plugin loads.
+reported as an error in `plugin.toml` (the plugin still loads at startup or with `plugin load`, but `plugin sync`
+fails and leaves `plugins.lock` unchanged).
 
 ### Libraries
 
@@ -599,7 +605,7 @@ An interactive shell starts in this order:
 
 1. the settings in `config.toml`;
 2. the plugins that `config.toml` enables (each plugin's `init.lsh`, `extension.rhai`, the options, aliases, key
-   bindings and styles in its `plugin.toml`, and `rc.lsh`);
+   bindings, colour schemes and styles in its `plugin.toml`, and `rc.lsh`);
 3. the files in `rc.d`, which can load more plugins;
 4. the `post-rc.lsh` of each plugin loaded so far, in the order they were loaded;
 5. the `post-rc` hooks of their extensions, in the same order;

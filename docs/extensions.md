@@ -3,7 +3,7 @@
 An extension is code written in [Rhai](https://rhai.rs) that runs inside the
 shell. It can register hooks (e.g., run when the directory changes, or before
 each prompt), Tab completion for commands, and commands of its own. As it runs
-in the shell's own process, it can reading files and other data without
+in the shell's own process, it can read files and other data without
 starting a process.
 
 ## Writing an extension
@@ -32,7 +32,15 @@ until the plugin is unloaded (`plugin unload`) or loaded again. Loading the firs
 once (see [](performance.md#commands-in-rhai)).
 
 Strings, arrays and maps have no size limit. If a call into an extension raises the shell's peak memory use by more
-than 256 MiB, luish warns, naming the plugin; deep recursion is an error.
+than 256 MiB, luish warns, naming the plugin; if RSS growth exceeds 512 MiB during execution, luish aborts the call
+with an error (`used too much memory`). Deep recursion is also an error.
+
+Code that runs while the user waits interactively — `chpwd`, `precmd`, `preexec`, `prompt-vars` and `prompt-rewrite`
+(shared across one prompt build), completers (across a delegation chain), and custom widgets (`sh::widget`) — runs
+under a 2-second execution time budget (enforced across Rhai operations, `sh::capture`, `sh::capture_sh`,
+`vcs::status`, `sh::glob` and `sh::read_line`). A call over its budget is aborted (`took too long`), and any child
+process it started is killed. `exit`, `post-rc`, `command-not-found`, `sh::builtin` commands, top-level plugin loading
+and `plugin run` have no time budget (and Ctrl-C stops them).
 
 `sh::plugin_dir()` gives the plugin's directory at any time, also in hooks. For a single-file plugin it is the
 directory of the file. `sh::plugin_options()` gives the options the plugin was loaded with (see [Plugin
@@ -166,12 +174,17 @@ sh::hook("command-not-found", |argv| {
 ```
 
 `command-not-found` hooks run when a command name without `/` is not found in
-`PATH`, receiving the command's `argv` as an array of strings (the command name
-first). Returning `()` lets later hooks and the default `cmd: not found`
-message run; returning an integer (modulo 256) or boolean (`true` = 0, `false`
-= 1) marks the command as handled, suppresses the default message, and sets the
-exit status. A missing command run inside the hook itself does not re-trigger
-`command-not-found`, and `sh::capture` never triggers it.
+`PATH` — in scripts and `-c` as well as interactive shells (check
+`sh::interactive()` if that isn't wanted) — receiving the command's `argv` as
+an array of strings (the command name first). Returning `()` lets later hooks
+and the default `cmd: not found` message run; returning an integer (modulo 256)
+or boolean (`true` = 0, `false` = 1) marks the command as handled, suppresses
+the default message, and sets the exit status. A runtime error or any other
+return value is reported and lets later hooks and the default handler run.
+Ctrl-C stops the hook with status 130 (without running the default handler),
+`sh::run("exit N")` exits the shell, a missing command run inside the hook
+itself does not re-trigger `command-not-found`, and `sh::capture` never
+triggers it.
 
 ### After the startup files: `post-rc`
 
@@ -330,7 +343,7 @@ that is better completed as another: it returns a map with `delegate`, the
 words of the line to complete, starting with that command's name, and `index`,
 the word being completed in them, which must be the same word. That command's
 completer (or the `-default-` one, or else luish's filenames) answers instead,
-within the same time limit. With `dir`, a directory (relative to the current
+within the same 2-second time limit (at most 4 delegations in a chain). With `dir`, a directory (relative to the current
 one, and taken as it is: no `~`), it runs there, as for `git -C DIR`; its `()`
 then gives the files of that directory. Handing the line back to a completer
 already in the chain is an error.
@@ -436,15 +449,15 @@ sh::builtin("urlencode", |argv| {
   it goes away when its plugin is unloaded.
 - **Ctrl-C** stops it with status 130, as it stops any extension code.
 
-Loops, arithmetic and string processing run two to three times as fast in rhai as in
+Loops, arithmetic and string processing run two to three times as fast in Rhai as in
 shell code (see [Performance](performance.md#commands-in-rhai)).
 
 ## Custom line-editor widgets: `sh::widget`
 
 `sh::widget(name, fn)` registers a custom line-editor widget that can be bound
 to a key sequence with `bindkey` or in a `[bindkey]` table of `config.toml` or
-`plugin.toml` (where `extension.rhai` runs before `plugin.toml` and `rc.lsh`,
-so a plugin can register and bind its widgets together):
+`plugin.toml` (where `extension.rhai` runs before `plugin.toml`'s interactive
+tables and `rc.lsh`, so a plugin can register and bind its widgets together):
 
 ```rhai
 // ~/.config/luish/plugins/sudo/extension.rhai
@@ -474,7 +487,8 @@ sh::widget("toggle-sudo", |state| {
     buffer; defaults to the end of `buffer`, after `insert`, or unchanged).
 - **Environment**: `$?` is preserved, errors are printed below the command line
   leaving the buffer intact, and widgets run under the 2-second interactive
-  budget (without taking over the terminal).
+  budget (without taking over the terminal). Custom widgets also work over
+  `luish --ssh` (running on the remote host; see [](ssh.md)).
 
 ## Splitting an extension into modules: `import`
 
@@ -531,7 +545,7 @@ Extensions reach the shell through the `sh` module:
 | `sh::opt(name)` | Whether the `setopt` flag `name` is on (supporting `no_` prefixes, case and `_` insensitivity as `setopt` does), or the string value of a value-holding setting, or `()` if unknown or unset |
 | `sh::commands(prefix)` | The names of the executables in `PATH` that start with `prefix`, sorted: those that the command line completes |
 | `sh::run(script)` | Run shell code in the current shell, as `eval` does, and return its status. If it runs `exit`, the extension stops and the shell exits |
-| `sh::capture(argv)`, `sh::capture(argv, stderr)`, `sh::capture(argv, opts)` | Run a program, `argv[0]` (found in `PATH`, never a function or a built-in), with the arguments `argv[1..]`, none of which is parsed as shell code, and standard input from /dev/null. Return `#{status, out}`, with trailing newlines removed from `out`. Its standard error is discarded, or with `stderr`: `"discard"`, `"inherit"` (the shell's), `"merge"` (into `out`, as `2>&1`) or `"return"` (as `err`, without trailing newlines). Instead of a string, `opts` may be a map with any of `stderr` (as above), `env` (a map of variable names to strings, or `()` to unset one, applied directly without spawning `env`), `timeout` (positive seconds, integer or float; on expiry the child and its process group are killed and `status` is `124`), `cwd` (directory to run the program in, without changing the shell's working directory), and `stdin` (string fed to the program's standard input instead of `/dev/null`) |
+| `sh::capture(argv)`, `sh::capture(argv, stderr)`, `sh::capture(argv, opts)` | Run a program, `argv[0]` (found in `PATH`, never a function or a built-in), with the arguments `argv[1..]`, none of which is parsed as shell code, and standard input from /dev/null. Return `#{status, out}`, with trailing newlines removed from `out`. Its standard error is discarded, or with `stderr`: `"discard"`, `"inherit"` (the shell's), `"merge"` (into `out`, as `2>&1`) or `"return"` (as `err`, without trailing newlines). Instead of a string, `opts` may be a map with any of `stderr` (as above), `env` (a map of variable names to strings, or `()` to unset one, applied directly without spawning `env`), `timeout` (positive seconds, integer or float; on expiry, including while waiting for exit after EOF, the child and its process group are killed and `status` is `124`; if an outer 2 s interactive budget expires first, the hook or completer is aborted), `cwd` (directory to run the program in, without changing the shell's working directory; throws if inaccessible), and `stdin` (string fed to the program's standard input instead of `/dev/null`). Combined captured output is capped at 128 MiB (`used too much memory`) |
 | `sh::capture_cached(ttl, argv)`, `sh::capture_cached(ttl, argv, stderr)`, `sh::capture_cached(ttl, argv, opts)` | What `sh::capture(argv, ...)` returns, perhaps from an earlier run with the same arguments, `env` overrides, `stdin`, `stderr` mode, directory (`cwd` or shell cwd) and `PATH`, less than `ttl` seconds ago (at most 300; 0 always runs it). A failure (a status other than 0, including a timeout) is kept only 3 s, then 6 s, 9 s... while it keeps failing. It is a hint, for completers that run a slow program at each Tab (such as one that reads `-h`): the output is kept in memory, may be dropped at any time, and is dropped when a command line names the program (after `cargo install`, `cargo` runs again). With `"inherit"`, standard error is shown only when the program runs |
 | `sh::cache_get(key, files)`, `sh::cache_get(key)` | A copy of the value that `sh::cache_put` kept for the same `key` (a string) in the same file/module, if it is still fresh and the files `files` (an array of paths) have not changed since (a file that was missing must still be missing), or else `()`. For work that is slow to do at each Tab, such as parsing a program's help or a large file, with `??`: `sh::cache_get(key, [registry]) ?? sh::cache_put(key, 3600, [registry], parse_registry(registry))`. The key must name everything the value depends on besides `files` (`` `filters:${dir}` ``). Shared library modules share one cache across callers without colliding with a caller's own keys. Each call returns a copy, so changing it doesn't change what is kept |
 | `sh::cache_put(key, ttl, files, value)`, `sh::cache_put(key, ttl, value)` | Keeps `value` for `key` for `ttl` seconds (0: not at all; a large `ttl` keeps it until a file changes), with `files` as the last `sh::cache_get` of `key` found them (so that a file that changes while the value is computed makes it stale), and returns `value`. It is a hint: the value is kept in memory, may be dropped at any time, and is dropped when the plugin is loaded again. `()` isn't kept |
@@ -598,7 +612,7 @@ and never throws on malformed input: any parse error gives `()`.
 
 | Function | Description |
 |---|---|
-| `json::parse(text)` | Parse `text` as JSON, or return `()` on any parse error |
+| `json::parse(text)` | Parse `text` as JSON (up to 128 levels of nesting), or return `()` on any parse error |
 | `json::read_file(path)` | Read and parse the JSON file `path`, or return `()` if it is missing, unreadable, not valid UTF-8 or not valid JSON |
 | `json::stringify(value)` | Serialize a Rhai value (map, array, string, number, boolean or `()` as `null`) to compact RFC 8259 JSON, or return `()` for unsupported types, non-finite floats or excessive nesting |
 
@@ -614,7 +628,7 @@ datetime value) gives `()`.
 
 | Function | Description |
 |---|---|
-| `toml::parse(text)` | Parse `text` as a TOML document, or return `()` on any parse error |
+| `toml::parse(text)` | Parse `text` as a TOML document (up to 128 levels of nesting), or return `()` on any parse error |
 | `toml::read_file(path)` | Read and parse the TOML file `path`, or return `()` if it is missing, unreadable, not valid UTF-8 or not valid TOML |
 
 ```rhai
@@ -908,4 +922,4 @@ fn kind(name, cur, words, ctx) {
 }
 ```
 
-`@extra/bio/...` finds the plugin by its name, `bio`, however the user named its source; `extra` is for the reader.
+`@extra/bio/...` finds the plugin loaded as `extra/bio` (or `bio`, if loaded standalone without a source prefix). For a plugin in a collection whose source name users may choose freely, use `sh::plugin_dir() + "/kinds:..."` instead so the reference does not depend on the source name.
