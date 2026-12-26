@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: add `arr.join(sep)` and shell introspection helpers (`sh::opt`, `sh::is_builtin`, `sh::is_function`) for Rhai extensions
     * Plugins: add `cwd` and `stdin` options to `sh::capture` and `sh::capture_cached`
     * Plugins: add `json::stringify` for Rhai extensions
     * Plugins: add `fs::read_file(path, max_bytes)` with non-blocking regular-file guard, plus `fs::mkdir_p`, `fs::rename`, and `fs::mktemp_dir`

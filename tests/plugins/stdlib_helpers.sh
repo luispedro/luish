@@ -33,8 +33,25 @@ for t in ["", "abc", "héllo", "a😀b", "日本語"] {
 // Also works inside imported modules.
 let r = m::split_last("dir/héllo/file.txt");
 print(`module: ${r[0]} ${r[1]}`);
+
+// Array join(sep).
+print(`join empty: [${[].join(",")}]`);
+print(`join one: [${["only"].join(",")}]`);
+print(`join strs: [${["a", "b", "c"].join(", ")}]`);
+print(`join mixed: [${[1, true, "x"].join("-")}]`);
+
+// Shell introspection: sh::opt, sh::is_builtin, sh::is_function.
+print(`opt glob.star: ${sh::opt("glob.star")} ${sh::opt("glob.no_star")}`);
+sh::run("setopt glob.star");
+print(`opt glob.star on: ${sh::opt("glob.star")} ${sh::opt("GLOB_STAR")} ${sh::opt("glob.no_star")}`);
+print(`opt unknown: ${sh::opt("no_such_opt") == ()}`);
+
+sh::builtin("my-rhai-cmd", |argv| {});
+print(`is_builtin: ${sh::is_builtin("cd")} ${sh::is_builtin("my-rhai-cmd")} ${sh::is_builtin("my_fn")} ${sh::is_builtin("no_such_cmd")}`);
+print(`is_function: ${sh::is_function("my_fn")} ${sh::is_function("cd")} ${sh::is_function("no_such_fn")}`);
 P
 
+my_fn() { :; }
 unset UNSET_VAR
 EMPTY_VAR=""
 SET_VAR="value"

@@ -467,6 +467,9 @@ Extensions reach the shell through the `sh` module:
 | `sh::isatty(fd)` | Whether file descriptor `fd` is a terminal (as `test -t fd`, without invoking a command) |
 | `sh::term_size()`, `sh::term_size(fd)` | The terminal size on stdout (falling back to stdin) or on `fd` as `#{cols, rows}`, or `()` if it is not a terminal or its size is unknown |
 | `sh::which(name)` | The file that running `name` executes, found as the shell finds it (in `PATH`, or `name` itself if it has a `/`), but never a function or a built-in; `()` if there is no such executable |
+| `sh::is_builtin(name)` | Whether `name` is a shell built-in (including built-ins registered by extensions with `sh::builtin`) |
+| `sh::is_function(name)` | Whether `name` is a defined shell function |
+| `sh::opt(name)` | Whether the `setopt` flag `name` is on (supporting `no_` prefixes, case and `_` insensitivity as `setopt` does), or the string value of a value-holding setting, or `()` if unknown or unset |
 | `sh::commands(prefix)` | The names of the executables in `PATH` that start with `prefix`, sorted: those that the command line completes |
 | `sh::run(script)` | Run shell code in the current shell, as `eval` does, and return its status. If it runs `exit`, the extension stops and the shell exits |
 | `sh::capture(argv)`, `sh::capture(argv, stderr)`, `sh::capture(argv, opts)` | Run a program, `argv[0]` (found in `PATH`, never a function or a built-in), with the arguments `argv[1..]`, none of which is parsed as shell code, and standard input from /dev/null. Return `#{status, out}`, with trailing newlines removed from `out`. Its standard error is discarded, or with `stderr`: `"discard"`, `"inherit"` (the shell's), `"merge"` (into `out`, as `2>&1`) or `"return"` (as `err`, without trailing newlines). Instead of a string, `opts` may be a map with any of `stderr` (as above), `env` (a map of variable names to strings, or `()` to unset one, applied directly without spawning `env`), `timeout` (positive seconds, integer or float; on expiry the child and its process group are killed and `status` is `124`), `cwd` (directory to run the program in, without changing the shell's working directory), and `stdin` (string fed to the program's standard input instead of `/dev/null`) |
@@ -482,12 +485,13 @@ Extensions reach the shell through the `sh` module:
 
 Rhai's `print(text)` and `debug(text)` write a line to standard output and standard error.
 
-In addition to Rhai's built-in string methods, luish registers two string helpers on every engine:
+In addition to Rhai's built-in methods, luish registers these helpers on every engine:
 
 | Method | Description |
 |---|---|
 | `s.last_index_of(substr)` | Character index of the last occurrence of `substr` (a string or character) in `s`, matching `index_of` and `sub_string`, or `-1` if not found |
 | `s.utf8_len()` | Length of `s` in UTF-8 bytes (without allocating a `Blob`, unlike `s.to_blob().len()`) |
+| `arr.join(sep)` | Join the elements of `arr` (converting non-strings with `to_string`) separated by `sep` |
 
 ## The `fs` module
 

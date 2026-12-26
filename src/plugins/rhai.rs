@@ -1098,6 +1098,24 @@ fn sh_module() -> Module {
         let name = to_shell(name)?;
         with_shell(|sh| Ok(sh.which(&name).map_or(Dynamic::UNIT, |p| to_str(&p).into())))
     });
+    m.set_native_fn("is_builtin", |name: &str| {
+        let name = to_shell(name)?;
+        with_shell(|sh| Ok(sh.builtin(&name).is_some() || sh.plugins.as_ref().is_some_and(|h| h.has_builtin(&name))))
+    });
+    m.set_native_fn("is_function", |name: &str| {
+        let name = to_shell(name)?;
+        with_shell(|sh| Ok(sh.functions.contains_key(&name)))
+    });
+    m.set_native_fn("opt", |name: &str| {
+        let name = to_shell(name)?;
+        with_shell(|sh| match crate::options::Options::find(&name) {
+            Some(crate::options::Setting::Flag(opt, sense)) => Ok(Dynamic::from(sh.opt(opt) == sense)),
+            Some(crate::options::Setting::Value(var, _)) => {
+                Ok(sh.get_var(var).map_or(Dynamic::UNIT, |v| to_str(&v).into()))
+            }
+            None => Ok(Dynamic::UNIT),
+        })
+    });
     m.set_native_fn("commands", |prefix: &str| {
         let prefix = to_shell(prefix)?;
         with_shell(|sh| {
@@ -1326,6 +1344,20 @@ fn new_engine() -> Engine {
         s.rfind(ch).map_or(-1, |i| s[..i].chars().count() as i64)
     });
     engine.register_fn("utf8_len", |s: &str| -> i64 { s.len() as i64 });
+    engine.register_fn("join", |arr: rhai::Array, sep: &str| -> String {
+        let mut out = String::new();
+        for (i, item) in arr.iter().enumerate() {
+            if i > 0 {
+                out.push_str(sep);
+            }
+            if let Some(s) = item.read_lock::<rhai::ImmutableString>() {
+                out.push_str(&s);
+            } else {
+                out.push_str(&item.to_string());
+            }
+        }
+        out
+    });
     engine.set_module_resolver(Resolver);
     // `eval` compiles and runs a string, which would bypass the source and
     // id that `import` resolves relative to.

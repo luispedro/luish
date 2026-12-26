@@ -14,4 +14,13 @@ utf8_len [héllo]: len=5 utf8_len=6 eq_blob=true
 utf8_len [a😀b]: len=3 utf8_len=6 eq_blob=true
 utf8_len [日本語]: len=3 utf8_len=9 eq_blob=true
 module: file.txt 19
+join empty: []
+join one: [only]
+join strs: [a, b, c]
+join mixed: [1-true-x]
+opt glob.star: false true
+opt glob.star on: true true false
+opt unknown: true
+is_builtin: true true false false
+is_function: true false false
 load: 0
