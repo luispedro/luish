@@ -597,7 +597,7 @@ impl Menu {
                 }
             }
         }
-        if l.shown < l.rows && l.shown > 0 {
+        if l.shown < l.rows && l.shown > 0 && avail >= 2 {
             let mut at = format!("rows {}-{} of {}", self.top + 1, self.top + l.shown, l.rows);
             if l.rows != items.len() {
                 at.push_str(&format!(", {} matches", items.len()));
@@ -1157,5 +1157,15 @@ mod tests {
         assert_eq!(rows("$ ls x", 4), 2);
         assert_eq!(rows("a\nb", 80), 2);
         assert_eq!(rows("日本語", 4), 2);
+    }
+
+    #[test]
+    fn avail_one_does_not_overflow() {
+        let mut m = Menu::default();
+        let style = Style::default();
+        m.open("ls ", 3, 3, items(&["alpha", "beta", "gamma"]).into());
+        // With cols = 10, items wrap onto 3 rows; avail = 1 must emit at most 1 row.
+        let drawn = m.draw(10, 1, &style);
+        assert_eq!(drawn.matches('\n').count(), 1, "{drawn:?}");
     }
 }
