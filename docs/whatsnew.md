@@ -1,5 +1,104 @@
 # What's new
 
+## Version 0.9.0 (26 December 2026)
+
+This release makes the completion menu follow what you type, checks for
+plugin updates by itself if you ask it to, adds bash's `mapfile` and zsh's
+`noglob`, gives plugins widgets for the line editor and many new functions,
+and fixes many bugs, also in how SSH mode and plugin fetching treat data
+they shouldn't trust.
+
+**Changed.**
+
+- `luish --ssh HOST` starts a login shell, as ssh does, so it reads HOST's
+  `login.d`, or `/etc/profile` and `~/.profile`. `-o ssh.no_login` restores
+  the earlier behaviour (see [](ssh.md)).
+- A plugin fetched from git can't declare sources on the local machine
+  (`path`, or a local `git` URL) in its `plugin.toml`, and symbolic links
+  that lead out of its repository are rejected (see [](plugins.md)).
+- Plugins' hooks that run while you wait for the prompt, completers and
+  widgets are stopped after 2 seconds, and a plugin whose code makes luish
+  grow by more than 512 MB is stopped too.
+
+**The completion menu.**
+
+- While the menu lists the matches, typing narrows them and Backspace brings
+  them back.
+- Matches of several kinds are listed in groups under headings: aliases,
+  functions, built-ins and commands, or git's branches, tags and files.
+- What the matches have in common is shaded, and directories and executable
+  files have colours of their own (the `menu.*` styles, see
+  [](usage.md#styles)).
+- The menu takes at most half the screen, says how many matches there are,
+  and goes away on Ctrl-C. A long name no longer pushes all the descriptions
+  to the right.
+- `git submodule` is completed: its commands, options and submodules.
+
+**Plugin updates.**
+
+- `plugin fetch` downloads updates without applying them, and
+  `plugin update --offline` applies what it found, without the network.
+  `--reuse` uses a recent fetch instead of asking again.
+- With `plugins = "notify"` or `"ask"` in `config.toml`'s
+  `[options.auto_update]`, luish checks for updates every week (or every
+  `frequency`) in the background, and tells you or asks whether to apply
+  them. It is off by default (see
+  [](plugins.md#checking-for-updates-automatically)).
+
+**Built-ins.**
+
+- `mapfile` (or `readarray`) reads lines into an array, with all of bash's
+  options (see `help mapfile`). `cmd | mapfile a`, which loses the array, is
+  highlighted as a likely mistake.
+- `noglob cmd args` runs `cmd` without globbing its arguments, as in zsh.
+- `exec` takes `-c`, `-a NAME` and `-l`, as in zsh and bash.
+
+**Interactive use.**
+
+- `exit` with jobs still there lists them, and the next line suggests `fg`
+  (for a stopped job) or `disown -r` (for running ones).
+- The history keeps commands with a syntax error, and the lines entered
+  before Ctrl-C at the `PS2` prompt, as in zsh: press Up to fix them.
+- With `TERM=dumb`, Ctrl-C ends the line being read.
+- Pasted lines over 32 KB aren't highlighted, so they no longer stall the
+  editor.
+- In SSH mode, a Tab waits at most 5 seconds for HOST.
+
+**For plugin authors** (see [](extensions.md)).
+
+- `sh::widget` registers a line-editor widget, to bind with `bindkey` or in
+  `config.toml` or `plugin.toml`. It also works over `luish --ssh`.
+- The `command-not-found` hook runs when a command isn't found.
+- New modules: `json` and `toml` read and parse files (`json` also writes),
+  and `style` gives the colours of the user's colour scheme.
+- `sh::capture` takes a map of options (`timeout`, `env`, `stderr`, `cwd` and
+  `stdin`); `fs` can write, rename and remove files and make directories and
+  temporary files; and there are `sh::env_or`, `sh::opt`, `sh::isatty`,
+  `sh::term_size`, `sh::is_builtin`, `sh::is_function`, `s.last_index_of`,
+  `s.utf8_len` and `arr.join`.
+- Completion candidates can have a `group`, a `kind` and a `display` text,
+  and `std.completion` has helpers for writing completers, including from a
+  program's `--help`, and `lib::check_spec` to find mistakes in them.
+- **Changed:** values kept with `sh::cache_put` belong to the file that
+  keeps them, so two plugins can use the same key.
+
+**Fixes.**
+
+- `break` and `continue` in `for` and `repeat` loops leave the right exit
+  status.
+- Redirections no longer leak file descriptors in some cases, and background
+  jobs no longer hold open the pipes of process substitutions.
+- `printf` with a very large width or precision fails cleanly instead of
+  running out of memory, and formats wide integers and negative `*`
+  precisions correctly.
+- Very deep nesting is an error, also with a small `ulimit -s`, rather than
+  a crash.
+- Several shells starting at once no longer overwrite each other's startup
+  cache, and more functions and aliases are restored from it exactly.
+- Control characters in file names can't reach the terminal through file
+  links and notifications.
+- Several panics in completion, `bindkey` and history expansion are fixed.
+
 ## Version 0.8.0 (3 November 2026)
 
 This release adds bash's and zsh's arithmetic `for` loop, `$(<file)` and

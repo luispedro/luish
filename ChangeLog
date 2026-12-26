@@ -1,4 +1,4 @@
-Unreleased
+Version 0.9.0 2026-12-26 by luispedro
     * TERM=dumb: check pending SIGINT before reading in plain line/answer reads so Ctrl-C arriving between reads cannot hang
     * Plugins: add custom line-editor widgets (`sh::widget`), bindable via `bindkey` and `config.toml`/`plugin.toml` `[bindkey]`
     * Plugins: add `command-not-found` hook for Rhai extensions

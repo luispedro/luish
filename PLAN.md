@@ -4,18 +4,18 @@ This plan covers what is still to be built towards the goals in `GOALS.md`, and 
 constraints it puts on the design now. What is already built, and how, is in `DEVELOPING.md`; the user
 documentation is in `docs/`.
 
-## Status (2026-10-25)
+## Status (2026-12-26)
 
 luish has replaced zsh as the author's shell. Phases 0 to 10 (the POSIX shell and the interactive mode) and 13
-(replacing zsh, milestone M4) are done; the latest release is 0.8.0 (2026-11-03). Since the last status (2026-10-14):
-`basename`, `dirname`, `expr`, `seq`, `id` and `uname` run in the shell, and `$(echo ...)` and the like without a
-subshell (Phase 12); completers can hand the line to another command's completer, and plugins got `sh::glob` and a
-value cache (`sh::cache_get`, `sh::cache_put`); and new extensions: `${ list; }`, `$(<file)`, `shopt`,
-`setopt syntax.repeat` and `syntax.fd_vars`. The open work:
+(replacing zsh, milestone M4) are done; the latest release is 0.9.0 (2026-12-26). Since 0.8.0 (2026-11-03): the
+completion menu narrows as you type and has groups and colours; plugin updates can be fetched ahead and checked for
+automatically; plugins got line-editor widgets, a `command-not-found` hook, time and memory limits, and the `json`,
+`toml` and `style` modules; new built-ins `mapfile` and `noglob`, and `exec`'s options; and much hardening of SSH
+mode, plugin fetching and the startup cache, with fuzz targets for them. The open work:
 
 | Area | Status |
 |---|---|
-| Phase 11, plugins | Built and in daily use; hooks' time budgets, `plugin remove` and the example plugins remain |
+| Phase 11, plugins | Built and in daily use; `plugin remove` and the example plugins remain |
 | Phase 12, conformance and performance | Under way; the startup gap with dash is deferred |
 | Phase 13's follow-ups | Completion content and lazy function parsing of the startup cache, below |
 | Startup cache | Built; `check-cache` warnings remain, below |
@@ -34,7 +34,7 @@ value cache (`sh::cache_get`, `sh::cache_put`); and new extensions: `${ list; }`
    far), `LS_COLORS` for files (directories and executables have their own styles; plugins' file candidates have no
    kind yet), narrowing the menu while a match is selected (zsh's `menu select interactive`; it follows the word
    only while it lists the matches), fuzzy matching.
-5. **Plugins (Phase 11)**: time budgets for hooks, `plugin remove`, the example plugins of M5.
+5. **Plugins (Phase 11)**: `plugin remove`, the example plugins of M5.
 
 ## Phase 11 — Plugin system
 
@@ -56,10 +56,8 @@ value cache (`sh::cache_get`, `sh::cache_put`); and new extensions: `${ list; }`
    | `argv0()`, `positional()` | `$0`, and `$1...` as an array |
    | `chdir(path)` | Change the directory as `cd` would, updating `PWD` and running `chpwd` hooks |
 
-3. Time budgets (checked in `on_progress`) for every hook that runs while the user waits (`precmd`, `preexec`,
-   `prompt-vars`, `prompt-rewrite`, `chpwd`), not only completers. A hook over its budget is reported and skipped.
-4. Example plugins: a git-aware prompt, a `json` query built-in, and a command-timing `preexec`/`precmd` pair (M5).
-5. Plugin packages, below.
+3. Example plugins: a git-aware prompt, a `json` query built-in, and a command-timing `preexec`/`precmd` pair (M5).
+4. Plugin packages, below.
 
 ### Plugin packages
 

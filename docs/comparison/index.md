@@ -1,7 +1,7 @@
 # luish, dash, bash and zsh
 
 This page compares luish with the three shells people most often choose between on Linux: dash (the usual `/bin/sh`
-on Debian and Ubuntu), bash and zsh. It describes luish 0.8.0 (November 2026), a young project that already
+on Debian and Ubuntu), bash and zsh. It describes luish 0.9.0 (December 2026), a young project that already
 replaces dash for scripts, and is meant to replace zsh as an interactive shell; [](../compatibility.md) has the details
 behind each claim here. Two further pages go into detail:
 [](language.md), on arrays, expansions, arithmetic, globbing and the rest of the language, and
@@ -22,7 +22,7 @@ behind each claim here. Two further pages go into detail:
 | | dash | bash | zsh | luish |
 |---|---|---|---|---|
 | POSIX `sh` | Yes | With `--posix` | With `--emulate sh` | Yes, matching dash where POSIX is ambiguous |
-| Speed of scripts (relative to dash) | 1× | 1.1 to 5.6× slower | 1.1 to 4.2× slower | 0.36 to 1.1× |
+| Speed of scripts (relative to dash) | 1× | 1.1 to 5.6× slower | 1.1 to 4.1× slower | 0.34 to 1.1× |
 | Arrays and associative arrays | No | Yes | Yes | Yes (indices from 0, as bash and zsh's `sh` mode) |
 | `[[ ... ]]`, `${x/a/b}`, `${x:1:2}`, `typeset` | No | Yes | Yes | Yes |
 | Process substitution `<(...)` | No | Yes | Yes | Yes |
