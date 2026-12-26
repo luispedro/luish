@@ -29,6 +29,7 @@ Only your machine needs a terminal; both ends must run Linux.
 | The history's up-arrow, searches and autosuggestions | The history file, `fc` and `!!` |
 | Drawing the completion menu | Finding what Tab completes (with HOST's plugins and completers) |
 | Syntax highlighting | The files and commands that highlighting looks up |
+| | Custom line-editor widgets (`sh::widget`) registered by HOST's plugins |
 | | The prompt, startup files, `config.toml` and plugins |
 
 So the session is configured by HOST's `config.toml`, `rc.d` and plugins, not
@@ -36,7 +37,7 @@ by yours: its prompt, colours, key bindings (emacs or vi), aliases and
 completion are HOST's. Your machine only lends the editor.
 
 Each command line costs one round trip, when you press Enter, and so does each
-Tab. Highlighting asks HOST whether the words that look like paths are files,
+Tab or custom plugin widget (`sh::widget`, each waiting at most 5 seconds). Highlighting asks HOST whether the words that look like paths are files,
 and waits for the answer at most 20 ms; an answer that comes later shows the
 next time the line is redrawn (at the next key). Commands are highlighted
 without waiting: HOST sends the names of the commands on its `PATH` with each
@@ -249,8 +250,9 @@ day from `~/.bashrc`) is shown on standard error. luish's own messages are:
 - **A dropped connection ends the session**, as with ssh: unlike mosh, luish
   doesn't reconnect. Run tmux or screen on HOST to keep work going across
   disconnections.
-- **`^C` doesn't interrupt a Tab** that waits for HOST, and `~.` doesn't
-  close the connection then: the completion comes when HOST answers.
+- **`^C` doesn't interrupt a Tab or custom widget** while waiting for HOST, and
+  `~.` doesn't close the connection during that wait; however, both time out
+  after 5 seconds so a stalled connection cannot freeze the editor indefinitely.
 - **Output while you edit**: what background jobs print while you edit a line
   is written as it comes, and the line isn't redrawn below it.
 - **Highlighting of paths may lag** on a slow connection: a late answer shows

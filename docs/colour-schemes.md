@@ -140,7 +140,7 @@ There are three kinds of colour, and the choice matters for who can use the sche
   terminal's theme: a scheme that only uses them often works on both dark and light backgrounds (`default-dark`
   differs from `default-light` only in `string` and `ui.warn`, as yellow is hard to read on white).
 - **The 256 colours** (a number from 0 to 255) are the same in most terminals, apart from the first 16.
-- **`#rrggbb`** is an exact colour, in terminals that support 24-bit colour (most do, but not the Linux console).
+- **`#rrggbb`** (or `#rgb`) is an exact colour, in terminals that support 24-bit colour (most do, but not the Linux console).
   An exact colour doesn't adapt to the background, so a scheme of them needs a light version (see below).
 
 `dim` is a good way to mark something as less important (as `default-dark` does for `var.unset`), as it works with
@@ -164,8 +164,9 @@ command = "#87d7af"
 colorscheme = "ocean"
 ```
 
-Quote the names with a dot: in TOML, `command.alias = "..."` (without the quotes) would mean a key `alias` in a
-table `command`.
+Quote the names with a dot whenever you set both a parent name (such as `command`) and a child (`"command.alias"`) in
+the same table: in TOML, an unquoted `command.alias = "..."` creates a `command` table, which cannot also hold a
+string value.
 
 The other keys of `[style]` are your own settings, over any scheme (as `style NAME VALUE` sets them). Keep the scheme
 in its table, and use `[style]` for what you'd want whichever scheme is in use.

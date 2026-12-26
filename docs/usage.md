@@ -496,6 +496,10 @@ bindkey Down down-line-or-history
 Keys can be named (as `Up`, `Ctrl-Right`, `Alt-.` or `'Ctrl-X Ctrl-E'`) or written as zsh writes them (`'^[[A'`),
 and bindings can also go in `config.toml` (see below).
 
+`vared NAME` edits the value of a variable with the line editor, as zsh's: `vared PATH`, or
+`vared -p 'Message: ' -c msg` to ask for one. An array's elements are separated by spaces, with a backslash before
+the spaces inside them. See `help vared`.
+
 ## Syntax highlighting
 
 The line editor colours the command line as it is typed. `setopt editor.no_highlight`, or a non-empty `$NO_COLOR`,
@@ -505,8 +509,8 @@ A syntax error is marked from where it is to the end of the line, in the style `
 text has anyway; red and underlined by default), as the shell would report it if the line were entered then: a
 line that is only incomplete, which would get the `PS2` prompt, has no error. A word with an error isn't marked while
 the cursor is at its end, as it may still be being typed (`do` on the way to `docker`), nor is an operator missing
-what follows it while the cursor is after it (`ls >` before the file name). Lines over 64 KiB (such as a long
-paste) aren't checked.
+what follows it while the cursor is after it (`ls >` before the file name). Lines over 32 KiB (including earlier lines
+of a multi-line command, such as a long paste) are neither highlighted nor checked for syntax errors.
 
 What is valid but most likely a mistake is marked in the style `warning` (yellow by default, as `ui.warn`). So
 far that is `mapfile` (or `readarray`) in a pipeline, `cmd | mapfile lines`: it fills the array in a subshell, as
@@ -596,7 +600,7 @@ above). More names exist already, for distinctions the highlighter doesn't make 
 A style's value is words separated by spaces:
 
 - a colour for the text: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, the same with
-  `bright-` (`bright-black` is grey), `default`, a number from 0 to 255, or `#rrggbb` (as in `%F{...}` in prompts);
+  `bright-` (`bright-black` is grey), `default`, a number from 0 to 255, or `#rrggbb` / `#rgb` (as in `%F{...}` in prompts);
 - `bg:` and a colour for the background;
 - attributes: `bold`, `dim`, `italic`, `underline`, `blink`, `reverse`, `strike`, and the same with `no-` to turn
   one off that the parent has;
@@ -723,10 +727,6 @@ show notifications, the plugin [`std/notify`](plugins.md) asks for one itself.
 `clipcopy` puts its input (or a file) on the clipboard through the terminal (OSC 52), which also works over ssh:
 `git rev-parse HEAD | clipcopy`. See `help clipcopy`.
 
-`vared NAME` edits the value of a variable with the line editor, as zsh's: `vared PATH`, or
-`vared -p 'Message: ' -c msg` to ask for one. An array's elements are separated by spaces, with a backslash before
-the spaces inside them. See `help vared`.
-
 ## History
 
 An interactive shell keeps the last `HISTSIZE` commands (1000 by default) in
@@ -739,7 +739,8 @@ unfinished command that you entered before pressing Ctrl-C at the `PS2` prompt
 
 A command the same as the one before it is not added again. By default, history
 is saved to `$XDG_STATE_HOME/luish/history`; set `HISTFILE` to a different
-value to change that or to an empty value to keep no file.
+value to change that or to an empty value to keep no file. Reads from the
+history file are capped at 64 MiB, and trimming preserves symbolic links.
 
 You can set the history options in `config.toml` (see [Settings in
 config.toml](#settings-in-configtoml)), or with
@@ -840,12 +841,15 @@ In an interactive shell, Tab starts completion.
   string) and `for` (then `in`) complete variable names (`unset -f` completes function names);
 - `alias` and `unalias` complete aliases;
 - `type`, `hash` and `which` complete command names, and `help` completes built-ins;
-- `fg`, `bg`, `jobs`, `wait` and `kill` complete job specs such as `%1`, listed with their commands (after `%` and
+- `fg`, `bg`, `jobs`, `disown`, `wait` and `kill` complete job specs such as `%1`, listed with their commands (after `%` and
   a letter, they complete the command names instead, such as `%vim`);
 - `kill -` and `kill -s` complete signal names, as do the arguments of `trap` after its action;
-- `setopt` completes the options that are off and `unsetopt` those that are on,
-  as in zsh.
-- `plugin load` completes the plugins in the plugin directory, and `plugin unload` the loaded ones.
+- `setopt` completes the options that are off and `unsetopt` those that are on, as in zsh, and `shopt` completes its
+  options (or `set -o` options after `-o`);
+- `bindkey` completes built-in and plugin widget names after the key sequence;
+- `plugin` completes its subcommands (`add`, `check`, `fetch`, `list-available`, `list-loaded`, `load`, `run`, `sync`,
+  `unload`, `update`), `plugin load` available plugins, `plugin unload` loaded ones, and `plugin run`/`add`/`load`
+  file paths;
 - the arguments of a subcommand of `__luish_internal` complete as those of the built-in of the same name
   (`__luish_internal vared` as `vared`).
 
@@ -910,7 +914,7 @@ luish's settings can also be set in `~/.config/luish/config.toml` (or
 
 
 ```toml
-[options]
+[options.editor]
 autosuggest = true
 
 [options.history]
@@ -983,8 +987,8 @@ after = ["/opt/tools/bin"]
 
 Values are strings (or integers), where only a leading `~` is expanded.
 Interactive shells apply all four tables; login shells that aren't
-interactive (which read nothing else of `config.toml`) apply `env`, without
-`env.interactive`, and `path`. Scripts and `luish -c` read none of them, but
+interactive apply `env` (without `env.interactive`), `path`, and the
+`startup.auto_cache` option (for `login.d`). Scripts and `luish -c` read none of them, but
 inherit what their shell exported. `path` applies after the variables, so it
 adds to a `PATH` set in `[env]`. A directory that `PATH` has already is
 skipped, wherever it is, so a shell started from another doesn't add it
@@ -1001,7 +1005,7 @@ with its line and skipped; a file that isn't valid
 TOML is reported and ignored.
 
 You also [install plugins in
-config.toml](plugins.md#installing-plugins-with-configtoml)).
+config.toml](plugins.md#installing-plugins-with-configtoml).
 
 To keep the same settings on several machines, put them in a plugin of your own
 (see [](personal-plugin.md)) and share that
@@ -1033,7 +1037,8 @@ cached too.
 With the option `startup.auto_cache` on, luish also caches whole files, and
 `config.toml` with the plugins it enables: it remembers what they did (the
 variables they set, exported or unset, and their functions, aliases, options,
-traps and `umask`), and a new shell restores that instead of running them. Set
+traps, `umask`, directory stack, loaded plugins, key bindings, styles and
+colour schemes), and a new shell restores that instead of running them. Set
 it in `config.toml` (a login shell that isn't interactive reads it from there
 too, for `login.d`):
 
@@ -1049,8 +1054,9 @@ echo 'export PATH=$HOME/bin:$PATH EDITOR=vim' > ~/.config/luish/login.d/10-env.l
 echo "alias ll='ls -l'" > ~/.config/luish/rc.d/aliases.lsh
 ```
 
-The caches are `~/.cache/luish/rc-HOST` and `~/.cache/luish/login-HOST` (or
-under `$XDG_CACHE_HOME`). With `startup.auto_cache`, each file has its own
+The caches are `~/.cache/luish/rc-HOST`, `~/.cache/luish/login-HOST` and
+`~/.cache/luish/startup-HOST` (or under `$XDG_CACHE_HOME`); concurrent writes
+from shells starting together are locked and merged. With `startup.auto_cache`, each file has its own
 entry, which a new shell uses as long as:
 
 - the file, and the files it reads with `.`, are unchanged (luish compares
@@ -1104,8 +1110,8 @@ the files it reads change. Unlike a file's entry, a block's doesn't depend on
 `PATH`, nor on what ran before it: only on what it lists. Its exit status is
 saved too, but what it prints is shown only when it runs. Blocks are cached in
 the files of `rc.d` and `login.d`, and in `$ENV` and `luishrc` (and the
-plugins they load with `plugin load`), each in a cache of its own since
-neither file is cached as a whole; elsewhere (in a script), and inside
+plugins they load with `plugin load`), in a shared cache of their own
+(`startup-HOST`) since neither file is cached as a whole; elsewhere (in a script), and inside
 another block, the body just runs.
 
 A plugin can have blocks too, cached on its own as any other. With
@@ -1190,9 +1196,10 @@ luish's own commands are subcommands of the `__luish_internal` built-in.
 ### Saving and restoring the shell's state
 
 `__luish_internal savestate` prints shell commands that recreate the current
-state of the shell: the working directory, the file mode mask (`umask`),
-variables (with their `export` and `readonly` attributes), traps, functions,
-aliases and options. Reading them back with `.` restores that state, in the
+state of the shell: the working directory, the directory stack, the file mode
+mask (`umask`), variables (with their `export`, `readonly` and `typeset`
+attributes), traps, functions, aliases, loaded plugins, key bindings, styles
+and colour schemes, and options. Reading them back with `.` restores that state, in the
 same shell or in another:
 
 ```sh
