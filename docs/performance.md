@@ -155,7 +155,7 @@ pixi run bench                     # release build, then all benchmarks with eve
 bench/run.sh -n 4 -r 10 arith      # one benchmark, 4 times the work, 10 runs per shell
 ```
 
-`bench/README.md` describes the options and the scripts. Absolute times depend
+[bench/README.md](https://github.com/luispedro/luish/blob/main/bench/README.md) describes the options and the scripts. Absolute times depend
 on the machine and its load, so compare shells within one run. On a machine whose cores differ in speed (such as
 Intel's performance and efficiency cores), pin the run to one core, such as `taskset -c 3 bench/run.sh`, so that
 every shell runs on the same one; and run one benchmark at a time. `bench/extensions/run.sh` runs the comparison of

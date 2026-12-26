@@ -1,6 +1,6 @@
 # Improvements over other shells
 
-Luish improves on the traditional shells in ways small and large.
+luish improves on the traditional shells in ways small and large.
 
 ## A modern plugin architecture
 
@@ -43,7 +43,7 @@ bash and zsh are up to five times slower than dash on scripts that run mostly
 inside the shell, which is why many systems use dash as `/bin/sh`. luish runs
 scripts as fast as dash.
 
-On the other hand, luish has many of zsh's functionality when running
+On the other hand, luish has much of zsh's functionality when running
 interactively and can replace it for interactive use.
 
 ## bash's and zsh's scripting extensions, at dash's speed
@@ -59,7 +59,7 @@ what is a syntax error in dash, so POSIX scripts keep working. See [](usage.md#s
 Startup files tend to grow: `conda init`, `nvm`, `pyenv`, completion systems
 and prompt frameworks each add something that runs whenever a shell starts.
 This can add seconds to the startup time. Lazy-loading tricks can reduce the
-time, but they add complexity and fricton. Luish instead caches the environment
+time, but they add complexity and friction. luish instead caches the environment
 so that new shells can start in a few milliseconds.
 
 ## Modern configuration
@@ -70,7 +70,7 @@ Instead of a script full of `setopt` lines with names such as
 plugins:
 
 ```toml
-[options]
+[options.editor]
 autosuggest = true
 
 [options.history]
@@ -89,8 +89,30 @@ std.completion = "*"         # completion for common commands, and git
 ```
 
 luish's options are hierarchical: they are named in groups (`history.share`,
-`glob.star`, `cd.auto`), which fits nicely with into TOML groups (zsh old names
+`glob.star`, `cd.auto`), which fits nicely into TOML groups (zsh old names
 are still supported as synonyms).
+
+## Automatic optimization of common commands
+
+Shell scripts often fork thousands of tiny processes for utilities like
+`basename`, `dirname`, `expr`, `seq`, `id` and `uname`, or subshells for
+`$(echo ...)`, `$(printf ...)` and `$(pwd)`. When they resolve to the system
+utilities with plain arguments, luish runs them in-process without forking —
+including nested substitutions such as `$(basename "$(dirname "$f")")` — while
+keeping exact utility semantics for any unusual flags (see
+[](usage.md#shell-language-extensions) and [](performance.md)).
+
+## Helpful error messages and variable tracing
+
+When a script fails, luish names the file and line of the code that actually
+failed (even inside sourced files and functions), prints the failing line, and
+shows the call stack — with clickable OSC 8 links on terminals that support
+them (see [](usage.md#error-messages)).
+
+With `setopt vars.trace` (or `luish -o vars.trace`), the `where` built-in tells
+you the exact file, line and function that set any variable (and `where -a`
+shows the full history of changes to `PATH`, `PS1`, and with
+`vars.trace_history`, any variable; see [](usage.md#tracing-variables)).
 
 
 ## Newly installed commands are found

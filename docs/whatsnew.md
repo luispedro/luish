@@ -496,7 +496,7 @@ using frameworks like `conda` and `nvm` that set many options.
 `~/.config/luish/rc.d`.
 
 **Plugins.** Plugins are directories of shell files, with optional code in
-[Rhai](https://rhai.rs) for hooks, prompt variables and Tab completion. The can
+[Rhai](https://rhai.rs) for hooks, prompt variables and Tab completion. They can
 be automatically installed from GitHub and can be pinned to specific commits.
 This is built-in to luish rather than built with a separate plugin manager.
 

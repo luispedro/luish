@@ -2,11 +2,11 @@
 
 The recommended way to keep your configuration is to package it as a plugin of
 your own: your options, aliases, key bindings, functions and the other plugins
-you use. You can put it in a public repository or a shared directory and then
+you use. You can put it in a public repository or a shared directory and
 every machine then needs only one line in `config.toml`, and gets the same
 setup.
 
-**Local changes stay local.** You can add machine-specific configuration to to
+**Local changes stay local.** You can add machine-specific configuration to
 that machine's `~/.config/luish/rc.d/` and `login.d/`, which run _after_ the
 plugin.
 
@@ -32,7 +32,7 @@ description = "Luis Pedro Coelho's personal luish configuration."
 std.bash-completion = "*"
 std.completion = "*"
 
-[options]
+[options.editor]
 autosuggest = true          # as zsh-autosuggestions
 
 [options.cd]
@@ -109,6 +109,8 @@ keys and credentials apply.
 After you push a change, run `plugin update personal` on each machine to move
 it to the newest commit (`plugin check` tells whether there is one).
 
+On the machine where you develop it, you can point `config.toml` at your local
+checkout so changes take effect immediately without pushing:
 
 ```toml
 [plugins.enabled]
@@ -117,12 +119,15 @@ personal = { path = "~/src/luish-personal-plugin" }
 
 ## What goes where
 
-- **`plugin.toml`**: dependencies, options, aliases and key bindings, and the
+- **`plugin.toml`**: dependencies, options, aliases, key bindings, colour
+  schemes and styles, and the
   sources of plugins you load now and then, in `[available]` (such as
   `extra = { gh = "luispedro/luish-extra" }`, so that `plugin load
   extra/completion/gui` works on every machine; see [Making sources
   available](plugins.md#making-sources-available-available)). Prefer it to
-  shell where it can express the setting.
+  shell where it can express the setting. Note that `[env]`, `[vars]` and
+  `[path]` are `config.toml`-only; put exported variables and `PATH` changes in
+  `rc.lsh` or `init.lsh` instead.
 - **`rc.lsh`**: variables, functions and the prompt, for interactive shells.
 - **`init.lsh`**: what scripts need too (but most configuration is only for interactive use).
 - **`post-rc.lsh`**: what must run after the machine's own `rc.d` (see

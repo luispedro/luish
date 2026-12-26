@@ -8,7 +8,7 @@ Start luish from the shell you use now; `exit` (or Ctrl-D) goes back to it:
 luish
 ```
 
-If you've used a shell before, you should feel at home, luish should feel much like zsh.
+If you've used a shell before, you should feel at home; luish should feel much like zsh.
 
 ## The first run
 
@@ -33,10 +33,11 @@ The rest of this page describes the files, to write or extend them yourself.
 
 ### The recommended configuration
 
-Without a configuration, every luish option is off, so luish behaves as dash does (as `set -o` and `setopt` show).
+Without a configuration, every luish option is off (except `jobs.check_running` and `jobs.hup` in interactive shells),
+so scripts behave as dash does (as `set -o` and `setopt` show).
 The recommended configuration turns on what most people expect from zsh or bash. It applies only to interactive
-shells: luish reads `config.toml` only when it is interactive (a login shell reads only its `[env]`
-and `[path]` tables), so scripts and `sh -c` keep POSIX's behaviour. This is the file it writes:
+shells: luish reads `config.toml` only when it is interactive (a non-interactive login shell reads only its `[env]`
+and `[path]` tables, plus `startup.auto_cache`), so scripts and `sh -c` keep POSIX's behaviour. This is the file it writes:
 
 ```{literalinclude} default-config.toml
 :language: toml
@@ -51,7 +52,7 @@ The configuration is in `~/.config/luish/` (or `$XDG_CONFIG_HOME/luish/` if you 
 
 | File | What goes there |
 |---|---|
-| `config.toml` | Options, aliases, key bindings and the plugins to load |
+| `config.toml` | Options, variables, `PATH` entries, aliases, key bindings, colour schemes and the plugins to load |
 | `rc.d/*.lsh` | Shell code for every interactive shell: variables and functions |
 | `login.d/*.lsh` | The environment, for login shells: `PATH`, `EDITOR` and other exported variables |
 | `luishrc` | Shell code that runs last, in every interactive shell: the prompt |
@@ -130,9 +131,14 @@ Locking std at 6a893bc (std/completion)
 
 ## Variables and functions: `rc.d`
 
-`config.toml` has no place for defining shell variables or functions, but we can add scripts to `rc.d`. For example, we can add  function to make a directory and go into it, and change the characters that Ctrl-W and Alt-B stop at when deleting or moving by word:
+Static variables and `PATH` entries can go straight into `config.toml` (in `[env]`, `[vars]` and `[path]`; see
+[Settings in config.toml](usage.md#settings-in-configtoml)). For shell functions or code that computes values
+dynamically, add `.lsh` scripts to `~/.config/luish/rc.d/`. For example, we can add a function to make a directory and
+go into it, and change the characters that Ctrl-W and Alt-B stop at when deleting or moving by word:
 
 ```sh
+# ~/.config/luish/rc.d/10-functions.lsh
+
 # Ctrl-W and Alt-B stop at a /, so Ctrl-W deletes one directory of a path.
 WORDCHARS='*?_-.[]~=&;!#$%^(){}<>'
 
@@ -142,20 +148,24 @@ mkcd() {
 }
 ```
 
-`rc.d` run after `config.toml` and the plugins, so they can change what these set.
+`rc.d` files run after `config.toml` and the plugins, so they can change what these set.
 
 ## The environment: `login.d`
 
-Thie runs for login shells:
+Files ending in `.lsh` in `~/.config/luish/login.d/` run for login shells:
 
 ```sh
+# ~/.config/luish/login.d/10-env.lsh
 export PATH="$HOME/.local/bin:$PATH"
 export EDITOR=vim PAGER=less
 ```
 
 If your `~/.profile` already has what you need, you can run it instead of repeating it:
 
-`. ~/.profile`.
+```sh
+# ~/.config/luish/login.d/00-profile.lsh
+. ~/.profile
+```
 
 ## The prompt: `luishrc`
 
@@ -167,7 +177,7 @@ systems, such as Debian and Ubuntu, `/etc/profile` sets `PS1`, which would repla
 PS1='%[fg:blue]%[dir]%[fg_off] %([status]..%[fg:red][%[status]]%[fg_off] )%[prompt_char] '
 ```
 
-This uses zsh-like prompt sequences, which is why we set option `prompt.percent` in `config.toml`. Luish's also supports the zsh single-letter sequences, but we prefer the longer names as they are easier to read.
+This uses zsh-like prompt sequences, which is why we set option `prompt.percent` in `config.toml`. luish also supports the zsh single-letter sequences, but we prefer the longer names as they are easier to read.
 
 [Prompts](usage.md#prompts) lists the sequences.
 
@@ -208,7 +218,7 @@ in zsh's `sh` mode, not from 1 as in native zsh.
 If you have [bash-completion](https://github.com/scop/bash-completion)
 installed, as most distributions do, the `std.bash-completion` plugin can use
 it to autocomplete arguments of the many commands that it knows (luish-native
-completion takes precendence,though). To use it, add it
+completion takes precedence, though). To use it, add it
 under `[plugins.enabled]`, and run `plugin sync` again:
 
 ```toml
@@ -230,6 +240,9 @@ $ plugin add luispedro/luish-extra extra
 $ plugin add extra/completion/all
 ```
 
+(`plugin add` follows the repository's default branch; the [recommended configuration](#the-recommended-configuration)
+uses `release = "luish"` in `[plugins.available]` so it stays on releases made for your version of luish.)
+
 
 ## Next steps
 
@@ -238,5 +251,4 @@ $ plugin add extra/completion/all
 - [](plugins.md): other plugins, and writing your own.
 - [](extensions.md): code in Rhai for your plugins: hooks, Tab completion and commands.
 - [](globbing.md): `**/` and zsh's glob qualifiers, such as `vi *(.om[0])` to edit the newest file.
-
 - `help` lists the built-in commands, and `help NAME` shows the help for one of them.
