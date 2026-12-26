@@ -2229,21 +2229,22 @@ Checked on 2026-09-26 (the scripts are not in the repository):
   `CONFIG_SHELL`) as under dash; both build and `make check` passes (sed: the same PASS/SKIP lists). To rerun: get
   them from ftp.gnu.org, run `CONFIG_SHELL=$L $L ./configure` next to a dash-configured copy, and diff the output,
   `config.h` and `make check` results.
-- **Oils spec tests** (2026-10-29, Oils `6778e71` of 2026-10-18, with `scripts/oils-spec/`; the 138 `spec/*.test.sh`
-  with a `## compare_shells:` line, 2805 cases, run as Oils' own runner does):
-  - The 79 files that list dash (1626 cases): 1433 give dash's stdout and status. Of the 193 others, 87 are
-    extensions (dash fails, luish does as bash or zsh), 54 differ from a dash that succeeds but do as bash or zsh
-    (the deviations: `builtin`, `shopt`, `$LINENO`, `kill -l`, `++`, `[[`...), and 52 match none of the three: bash
-    features luish lacks (`(( ))`, `test -v`, `printf %q`, `${x@Q}`, `$'...'`, `ulimit --all`, `kill -L`, and
-    `wait -n` and `mapfile`, built since), arrays without holes, zsh's sh emulation where bash differs (quoted keys
-    in `${A['k']}`), dash's `^` in brackets also in `${x//[^a]/}`, and races in the cases (`wait -n`, `kill %%` moved
-    between the last two groups from one run to the next). No crashes or timeouts.
-  - The 59 that don't list dash (1179 cases): 617 give bash's or zsh's output (or the expected one), and with
-    `-o expand.braces -o glob.star`, 64 of the 68 in the brace, globstar and glob-bash files do. The rest are features luish lacks: `(( ))`
-    and `for ((` (built since), `extglob`, `GLOBIGNORE`, `DEBUG` and `ERR` traps, namerefs, `type -t/-p/-a`, most `read`
-    options, bash's `\u` prompts, `typeset NAME+=`, `typeset a[i]=x`, `$(<file)` (built since), sparse arrays, characters
-    rather than bytes in `${x:i:n}` and patterns, `${x////c}` (bash reads the pattern as `/`), recursive arithmetic on
-    variables' values (dash's `Illegal number`), `[[ -v a[i] ]]`.
+- **Oils spec tests** (2026-12-27, luish 0.9.0, Oils `6778e71` of 2026-10-18, with `scripts/oils-spec/`; the 138
+  `spec/*.test.sh` with a `## compare_shells:` line, 2805 cases, run as Oils' own runner does; a second run differed by
+  one case in each of these counts at most):
+  - The 79 files that list dash (1626 cases): 1426 give dash's stdout and status. Of the 200 others, 91 are
+    extensions (dash fails, luish does as bash or zsh), 58 differ from a dash that succeeds but do as bash or zsh
+    (the deviations: `builtin`, `shopt`, `$LINENO`, `kill -l`, `wait -n`, `++`, `[[`...), and 51 match none of the
+    three: bash features luish lacks (`(( ))`, `test -v`, `printf %q`, `${x@Q}`, `$'...'`, `ulimit --all`,
+    `kill -L`), arrays without holes, zsh's sh emulation where bash differs (quoted keys in `${A['k']}`), dash's `^` in
+    brackets also in `${x//[^a]/}`, and races in the cases (`wait -n`, `kill %%`). No crashes or timeouts.
+  - The 59 that don't list dash (1179 cases): 640 give bash's or zsh's output (or the expected one), and with
+    `-o expand.braces -o glob.star`, 64 of the 68 in the brace, globstar and glob-bash files do, and 12 of the 13 in
+    `builtin-bash` (its `mapfile` cases make their input with `{1..5..2}`, so 10 fail without). The rest are features
+    luish lacks: `(( ))`, `extglob`, `GLOBIGNORE`, `DEBUG` and `ERR` traps, namerefs, `type -t/-p/-a`, bash's `\u`
+    prompts, `typeset NAME+=`, `typeset a[i]=x`, sparse arrays, characters rather than bytes in `${x:i:n}` and
+    patterns, `${x////c}` (bash reads the pattern as `/`), recursive arithmetic on variables' values (dash's `Illegal
+    number`), `[[ -v a[i] ]]`.
   - The 85 files without `## compare_shells:` aren't run: 83 are YSH or hay only (with `osh-bugs`), and
     `redir-order` and `spec-harness-bug`, run by hand, all pass.
   - Found and fixed: assignments before a command not seeing those before them, and in scripts read from standard
