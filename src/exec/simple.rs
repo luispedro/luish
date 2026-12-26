@@ -334,7 +334,7 @@ impl Shell {
         let exec_now = no_fork && !self.has_traps() && self.procsubs.is_empty() && !crate::plugins::exit_hooks(self);
         if !exec_now && self.can_spawn() {
             // Like dash's `vforkexec`.
-            return Ok(match self.spawn_argv(argv, None) {
+            return Ok(match self.spawn_argv(argv, None)? {
                 Ok(pid) => self.wait_foreground(&[pid], || vec![cmdtext::simple(cmd)]),
                 Err(status) => status,
             });
@@ -342,8 +342,8 @@ impl Shell {
         let pid = if exec_now {
             0
         } else {
-            if !self.look_up_before_fork(argv) {
-                return Ok(127);
+            if let Some(status) = self.look_up_before_fork(argv)? {
+                return Ok(status);
             }
             self.fork_child(ForkKind::Foreground(0))?
         };
@@ -364,15 +364,15 @@ impl Shell {
 
     /// Looks up an external command in the shell before forking for it, so
     /// that the shell remembers it (`hash`; the child finds it in its copy of
-    /// the cache) and a missing command costs no fork. Returns false, after
-    /// reporting it, if there is no such command.
-    fn look_up_before_fork(&mut self, argv: &[Vec<u8>]) -> bool {
+    /// the cache) and a missing command costs no fork. Returns `Some(status)`
+    /// after running any `command-not-found` hooks or reporting it if there is
+    /// no such command, or `None` if it was found.
+    fn look_up_before_fork(&mut self, argv: &[Vec<u8>]) -> Result<Option<i32>, Flow> {
         let name = &argv[0];
         if name.contains(&b'/') || self.find_in_path(name).is_some() {
-            return true;
+            return Ok(None);
         }
-        self.report_not_found(argv);
-        false
+        self.report_not_found(argv).map(Some)
     }
 
     /// Looks up the command of a pipeline's simple command before its process
@@ -392,8 +392,8 @@ impl Shell {
     }
 
     /// Starts an external command without forking the shell (see
-    /// `can_spawn`). Returns its pid, or the status if it couldn't be run.
-    fn spawn_argv(&mut self, argv: &[Vec<u8>], alt_path: Option<&[u8]>) -> Result<i32, i32> {
+    /// `can_spawn`). Returns `Ok(pid)` or `Err(status)` if it couldn't be run.
+    fn spawn_argv(&mut self, argv: &[Vec<u8>], alt_path: Option<&[u8]>) -> Result<Result<i32, i32>, Flow> {
         // A new job: dash frees a finished job's slot at this point.
         self.jobs.reclaim(false);
         let env = self.vars.environ();
@@ -405,7 +405,10 @@ impl Shell {
             }
             r
         });
-        r.map_err(|e| self.exec_error(argv, e))
+        match r {
+            Ok(pid) => Ok(Ok(pid)),
+            Err(e) => self.exec_error(argv, e).map(Err),
+        }
     }
 
     /// Runs `f` with the assignments of `cmd` made only for its duration.
@@ -485,13 +488,15 @@ impl Shell {
             CommandKind::Extension => crate::plugins::run_builtin(self, argv),
             CommandKind::External => {
                 let pid = if self.can_spawn() {
-                    match self.spawn_argv(argv, alt_path) {
+                    match self.spawn_argv(argv, alt_path)? {
                         Ok(pid) => pid,
                         Err(status) => return Ok(status),
                     }
                 } else {
-                    if alt_path.is_none() && !self.look_up_before_fork(argv) {
-                        return Ok(127);
+                    if alt_path.is_none()
+                        && let Some(status) = self.look_up_before_fork(argv)?
+                    {
+                        return Ok(status);
                     }
                     let pid = self.fork_child(ForkKind::Foreground(0))?;
                     if pid == 0 {
@@ -526,7 +531,10 @@ impl Shell {
         // The error names the command, not the `argv[0]` it was given.
         let mut named = argv.to_vec();
         named[0] = name.to_vec();
-        let code = self.exec_error(&named, r.unwrap_err());
+        let code = match self.exec_error(&named, r.unwrap_err()) {
+            Ok(n) | Err(Flow::Exit(n)) | Err(Flow::Error(n)) | Err(Flow::Return(n)) => n,
+            Err(_) => 127,
+        };
         sys::exit(code)
     }
 
@@ -540,20 +548,17 @@ impl Shell {
 
     /// Reports that the command `argv` couldn't be executed (errno `e`),
     /// and returns the status for it.
-    fn exec_error(&self, argv: &[Vec<u8>], e: i32) -> i32 {
+    fn exec_error(&mut self, argv: &[Vec<u8>], e: i32) -> ExecResult {
         let name = &argv[0];
         // Debian's dash: 126 only for a file that can't be executed.
         let (msg, code) = match e {
-            libc::ENOENT if !name.contains(&b'/') => {
-                self.report_not_found(argv);
-                return 127;
-            }
+            libc::ENOENT if !name.contains(&b'/') => return self.report_not_found(argv),
             libc::ENOENT | libc::ENOTDIR => ("not found".to_string(), 127),
             libc::EACCES | libc::EISDIR => ("Permission denied".to_string(), 126),
             _ => (sys::strerror(e), 127),
         };
         self.error(format!("{}: {msg}", String::from_utf8_lossy(name)));
-        code
+        Ok(code)
     }
 
     /// Expands a prompt variable (`PS1`, `PS2`, `PS4`): the text to write.

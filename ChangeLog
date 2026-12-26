@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: add `command-not-found` hook for Rhai extensions
     * Plugins: scope `sh::cache_get`/`sh::cache_put` by calling module/file so shared library modules share caches without colliding with callers
     * std.completion: fix `apt-get dist-upgrade`, dead `values` keys, and unmapped non-file options caught by `lib::check_spec`
     * std plugins: remove `env`/`[ -t 1 ]` forks, cache semi-static completion probes, and bound external captures with a 1.5 s timeout

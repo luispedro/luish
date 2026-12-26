@@ -76,6 +76,10 @@ impl Host {
         match *self {}
     }
 
+    fn command_not_found(&self, _: &mut Shell, _: &[Vec<u8>]) -> Result<Option<i32>, Flow> {
+        match *self {}
+    }
+
     fn has_hooks(&self, _: HookKind) -> bool {
         match *self {}
     }
@@ -140,6 +144,10 @@ pub enum HookKind {
     /// When the main shell exits (not a subshell), after the `EXIT` trap;
     /// called with the exit status.
     Exit,
+    /// When an external command name (without `/`) is not found in `PATH`;
+    /// called with its `argv` array.
+    #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+    CommandNotFound,
 }
 
 /// An argument given to the hooks.
@@ -203,6 +211,16 @@ pub fn preexec(sh: &mut Shell, text: &[u8]) -> Result<(), Flow> {
 /// replace itself with its last command.
 pub fn exit_hooks(sh: &Shell) -> bool {
     !sh.in_subshell && sh.plugins.as_ref().is_some_and(|host| host.has_hooks(HookKind::Exit))
+}
+
+/// Runs the `command-not-found` hooks for the missing command `argv`.
+/// Returns `Some(status)` if a hook handled it (suppressing the default
+/// `not found` message), or `None` otherwise.
+pub fn command_not_found(sh: &mut Shell, argv: &[Vec<u8>]) -> Result<Option<i32>, Flow> {
+    match sh.plugins.clone() {
+        None => Ok(None),
+        Some(host) => host.command_not_found(sh, argv),
+    }
 }
 
 /// Runs the `exit` hooks as the main shell exits with `status`, which `$?`
@@ -1257,6 +1275,7 @@ fn capture_argv_opts(
     };
     if pid == 0 {
         rhai::reset_child();
+        sh.plugins = None;
         if own_pgrp {
             let _ = sys::setpgid(0, 0);
         }

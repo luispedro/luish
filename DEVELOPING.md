@@ -1462,6 +1462,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   once Rhai's interner is full, each new short string scans it, which cost a built-in returning a new short string
   each call about 19% of its instructions. Tests: `tests/plugins/builtins.sh`, `interrupt.sh`; benchmark against
   shell functions: `bench/extensions/` (results in `docs/performance.md`).
+- **`command-not-found` hooks** (`exec/not_found.rs`, `plugins/rhai.rs`): `Shell::report_not_found` calls
+  `plugins::command_not_found(self, argv)` before printing `cmd: not found`. Hooks receive `argv` as an array of
+  strings; returning `()` falls through to later hooks and the default message, while returning a bool or integer
+  handles the command and sets its exit status. Guarded against re-entrancy via `HookKind::CommandNotFound`, and
+  disabled in `sh::capture` children (`sh.plugins = None`). Test: `tests/plugins/command_not_found.sh`.
 - **`sh::capture`** takes the program and its arguments as an array, so that no word from the command line is parsed
   as shell code (`capture_argv_opts`): the child is forked as for `$(...)`, then `exec_argv` / `exec_named` runs the
   program, so a function or built-in of that name is never called, a script without `#!` runs with luish, and "not

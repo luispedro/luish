@@ -83,7 +83,7 @@ extensions. If you need very flexible code, use a shell file instead.
 ## Hooks
 
 `sh::hook(kind, fn)` registers a function to be called on an event: `chpwd`, `precmd`, `preexec`, `exit`, `post-rc`,
-`prompt-vars` or `prompt-rewrite`. These hooks are luish's way of running code on such events: unlike zsh, luish
+`prompt-vars`, `prompt-rewrite` or `command-not-found`. These hooks are luish's way of running code on such events: unlike zsh, luish
 doesn't call shell functions with special names (`chpwd`, `precmd`, `zshexit` ...). A hook can call a shell function
 with `sh::run`.
 
@@ -151,6 +151,27 @@ subshell exits, nor when the shell is replaced by `exec` or killed by a signal.
 A shell with `exit` hooks doesn't replace itself with the last command of a
 script or of `-c`, as it otherwise does. A hook that runs `exit N` changes the
 status the shell exits with, and the hooks after it don't run.
+
+### When a command is not found: `command-not-found`
+
+```rhai
+// Suggest a package or handle a missing command.
+sh::hook("command-not-found", |argv| {
+    if !sh::interactive() {
+        return ();
+    }
+    sh::write(2, `${argv[0]}: not installed\n`);
+    127
+});
+```
+
+`command-not-found` hooks run when a command name without `/` is not found in
+`PATH`, receiving the command's `argv` as an array of strings (the command name
+first). Returning `()` lets later hooks and the default `cmd: not found`
+message run; returning an integer (modulo 256) or boolean (`true` = 0, `false`
+= 1) marks the command as handled, suppresses the default message, and sets the
+exit status. A missing command run inside the hook itself does not re-trigger
+`command-not-found`, and `sh::capture` never triggers it.
 
 ### After the startup files: `post-rc`
 
@@ -449,7 +470,7 @@ Extensions reach the shell through the `sh` module:
 
 | Function | Description |
 |---|---|
-| `sh::hook(kind, fn)` | Register a hook: `"chpwd"`, `"precmd"`, `"preexec"`, `"exit"`, `"post-rc"`, `"prompt-vars"` or `"prompt-rewrite"` |
+| `sh::hook(kind, fn)` | Register a hook: `"chpwd"`, `"precmd"`, `"preexec"`, `"exit"`, `"post-rc"`, `"prompt-vars"`, `"prompt-rewrite"` or `"command-not-found"` |
 | `sh::completer(command, fn)` | Register a completer for a command's arguments (`-default-` for the others) |
 | `sh::builtin(name, fn)` | Register a command, called with its words (the name first); see [Commands written in Rhai](#commands-written-in-rhai-shbuiltin) |
 | `sh::read_line()` | A line of standard input without its newline, or `()` at the end |

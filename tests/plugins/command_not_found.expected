@@ -1,0 +1,14 @@
+handled: auto_ok one two
+status: 0
+try installing suggest_me
+status: 127
+inner status: 127
+status: 42
+second: second_handler
+status: 1
+saw: fallthrough_cmd
+status: 127
+default message shown
+slash status: 127
+slash default shown
+capture: 127 []

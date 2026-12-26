@@ -1,12 +1,17 @@
-//! What the shell says about a command it didn't find.
+//! What the shell says (or runs via `command-not-found` hooks) when a
+//! command is not found.
 
-use crate::shell::Shell;
+use crate::shell::{ExecResult, Shell};
 
 impl Shell {
-    /// Reports that the command `argv` wasn't found. All the places that
-    /// find out call this, so that the message is the same whether the
-    /// shell spawns, forks or execs.
-    pub(super) fn report_not_found(&self, argv: &[Vec<u8>]) {
+    /// Handles a command `argv` that wasn't found in `PATH`. Runs any
+    /// `command-not-found` plugin hooks first; if none handles it, prints the
+    /// standard `cmd: not found` message and returns 127.
+    pub(super) fn report_not_found(&mut self, argv: &[Vec<u8>]) -> ExecResult {
+        if let Some(status) = crate::plugins::command_not_found(self, argv)? {
+            return Ok(status);
+        }
         self.error(format!("{}: not found", String::from_utf8_lossy(&argv[0])));
+        Ok(127)
     }
 }

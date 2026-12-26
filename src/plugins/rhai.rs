@@ -465,6 +465,7 @@ fn hook_kind(name: &str) -> Option<HookKind> {
         "precmd" => Some(HookKind::Precmd),
         "preexec" => Some(HookKind::Preexec),
         "exit" => Some(HookKind::Exit),
+        "command-not-found" => Some(HookKind::CommandNotFound),
         _ => None,
     }
 }
@@ -1841,6 +1842,52 @@ impl Host {
         }
         sh.last_status = saved;
         result
+    }
+
+    /// Runs the `command-not-found` hooks for `argv`. Each hook receives
+    /// `argv` as an array of strings; the first hook returning an integer or
+    /// boolean handles the command (suppressing the default `not found`
+    /// message) and sets its exit status. Returning `()` leaves it to later
+    /// hooks and the default handler.
+    pub fn command_not_found(&self, sh: &mut Shell, argv: &[Vec<u8>]) -> Result<Option<i32>, Flow> {
+        if self.running.borrow().contains(&HookKind::CommandNotFound) {
+            return Ok(None);
+        }
+        let hooks = self.hooks_of(HookKind::CommandNotFound);
+        if hooks.is_empty() {
+            return Ok(None);
+        }
+        let kinds = [HookKind::CommandNotFound];
+        self.running.borrow_mut().push(HookKind::CommandNotFound);
+        let _running = RunningGuard {
+            running: &self.running,
+            kinds: &kinds,
+        };
+        let args: rhai::Array = argv.iter().map(|a| to_str(a).into()).collect();
+        let saved = sh.last_status;
+        for h in hooks {
+            let r = enter(sh, h.plugin, || {
+                h.f.call::<Dynamic>(self.engine(), &h.ast, (args.clone(),))
+            });
+            match r {
+                Ok(Ok(v)) if v.is_unit() => {}
+                Ok(Ok(v)) => match builtin_status(v) {
+                    Ok(status) => return Ok(Some(status)),
+                    Err(msg) => sh.error(format!("{}: {msg}", String::from_utf8_lossy(&h.path))),
+                },
+                Ok(Err(e)) => {
+                    if Self::report(sh, &h.path, &e) != 1 {
+                        break;
+                    }
+                }
+                Err(flow) => {
+                    sh.last_status = saved;
+                    return Err(flow);
+                }
+            }
+        }
+        sh.last_status = saved;
+        Ok(None)
     }
 
     /// Whether an extension registered a hook of this kind.
