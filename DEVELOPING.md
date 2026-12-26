@@ -85,7 +85,7 @@ src/
 └── plugins/            # mod.rs (the `plugin` built-in), package.rs (config.toml's [plugins], plugin.toml,
                         # plugins.lock), fetch.rs (git), add.rs (`plugin add`), ui.rs (`plugin`'s output), rhai.rs,
                         # capture_cache.rs (sh::capture_cached), value_cache.rs (sh::cache_get), fs.rs, json.rs,
-                        # toml.rs, vcs.rs, bytes.rs
+                        # style.rs, toml.rs, vcs.rs, bytes.rs
 tests/
 ├── cases/              # differential cases (*.sh, with .expected/.status/.stdin where needed)
 ├── plugins/            # plugin cases (*.sh with .expected, .stderr)
@@ -1544,6 +1544,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   `i64`, `f64`, `bool`; TOML datetimes are not supported by `toml-span` and return `()`). Pre-scans bracket/brace
   nesting outside strings and comments before calling `toml_span::parse`, and caps conversion depth at 128 levels.
   Tests: unit tests in `toml.rs`, `tests/plugins/toml.sh`.
+- **`sh::isatty`, `sh::term_size`, and the `style` module** (`plugins/style.rs`): `sh::isatty(fd)` and
+  `sh::term_size([fd])` wrap `sys::isatty` and `sys::window_size` (returning `#{cols, rows}` when positive, else `()`).
+  `style::sgr(role)` resolves any role or custom plugin style against `sh.styles` and `scheme_in_use`; `style::paint`
+  applies it only when stdout is a terminal and `$NO_COLOR` is unset/empty; `style::scheme()` returns the active scheme
+  name or `()`. Tests: unit tests in `style.rs`, `tests/plugins/term_style.sh`.
 - Arrays: `sh::getvar` gives `$a` (a string), so existing extensions are unaffected; `sh::getarray` and `sh::getmap`
   read the elements and keys, and `sh::setvar` is overloaded on Rhai's `Array` and `Map`, going through
   `Shell::try_set_var_value` (the variable's attributes, the local scope and the `path` tie apply, and errors are

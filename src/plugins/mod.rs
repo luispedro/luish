@@ -23,6 +23,8 @@ mod package;
 #[cfg(feature = "plugins")]
 mod rhai;
 #[cfg(feature = "plugins")]
+mod style;
+#[cfg(feature = "plugins")]
 mod toml;
 #[cfg(feature = "plugins")]
 mod ui;

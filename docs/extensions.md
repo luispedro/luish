@@ -69,7 +69,7 @@ $ plugin run ./count.rhai a b; echo $?
 0
 ```
 
-The code has the [`sh`](#the-sh-module), [`fs`](#the-fs-module), [`json`](#the-json-module), [`toml`](#the-toml-module) and [`vcs`](#the-vcs-module) modules, as an extension
+The code has the [`sh`](#the-sh-module), [`fs`](#the-fs-module), [`json`](#the-json-module), [`toml`](#the-toml-module), [`style`](#the-style-module) and [`vcs`](#the-vcs-module) modules, as an extension
 does, and `argv`: the file (or `-c`) and the arguments. Its last value (or `return`'s) is the exit status if it is an
 integer or a boolean, as for [a command](#commands-written-in-rhai-shbuiltin). As it isn't part of a plugin, it can't
 register hooks, completers or commands (use `plugin load -c` for that), and `sh::plugin_dir()` and
@@ -461,6 +461,8 @@ Extensions reach the shell through the `sh` module:
 | `sh::plugin_options()` | The plugin's options, as a map of strings, integers and booleans (see [Plugin options](plugins.md#plugin-options-plugin-options)) |
 | `sh::last_status()` | `$?` |
 | `sh::interactive()` | Whether the shell is interactive |
+| `sh::isatty(fd)` | Whether file descriptor `fd` is a terminal (as `test -t fd`, without invoking a command) |
+| `sh::term_size()`, `sh::term_size(fd)` | The terminal size on stdout (falling back to stdin) or on `fd` as `#{cols, rows}`, or `()` if it is not a terminal or its size is unknown |
 | `sh::which(name)` | The file that running `name` executes, found as the shell finds it (in `PATH`, or `name` itself if it has a `/`), but never a function or a built-in; `()` if there is no such executable |
 | `sh::commands(prefix)` | The names of the executables in `PATH` that start with `prefix`, sorted: those that the command line completes |
 | `sh::run(script)` | Run shell code in the current shell, as `eval` does, and return its status. If it runs `exit`, the extension stops and the shell exits |
@@ -547,6 +549,21 @@ datetime value) gives `()`.
 
 ```rhai
 let cargo = toml::read_file("Cargo.toml") ?? #{};
+```
+
+## The `style` module
+
+The `style` module resolves roles from luish's active colour scheme (both built-in roles such as `ui.ok`, `ui.warn`,
+`ui.dim` and custom plugin roles defined in `plugin.toml` or with `style`), so extensions can render themed output.
+
+| Function | Description |
+|---|---|
+| `style::sgr(role)` | The SGR escape sequence for `role` in the active colour scheme (e.g. `"\x1b[1;32m"`), or `""` if it has no style |
+| `style::paint(role, text)` | `text` wrapped in `style::sgr(role)` and `"\x1b[m"` when stdout is a terminal and `$NO_COLOR` is unset or empty; otherwise `text` unchanged |
+| `style::scheme()` | The name of the active colour scheme, or `()` if none is chosen |
+
+```rhai
+print(style::paint("ui.ok", "Ready"));
 ```
 
 ## The `vcs` module

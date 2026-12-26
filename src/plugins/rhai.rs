@@ -946,6 +946,18 @@ fn glob(pattern: &str, dir: &str) -> RhaiResult<rhai::Array> {
     }
 }
 
+fn term_size(size: Option<(usize, usize)>) -> Dynamic {
+    match size {
+        Some((cols, rows)) if cols > 0 && rows > 0 => {
+            let mut m = rhai::Map::new();
+            m.insert("cols".into(), (cols as i64).into());
+            m.insert("rows".into(), (rows as i64).into());
+            m.into()
+        }
+        _ => Dynamic::UNIT,
+    }
+}
+
 fn sh_module() -> Module {
     let mut m = Module::new();
     m.set_native_fn("hook", |kind: &str, f: FnPtr| {
@@ -1150,6 +1162,13 @@ fn sh_module() -> Module {
     m.set_native_fn("plugin_options", current_options);
     m.set_native_fn("last_status", || with_shell(|sh| Ok(sh.last_status as i64)));
     m.set_native_fn("interactive", || with_shell(|sh| Ok(sh.interactive)));
+    m.set_native_fn("isatty", |fd: i64| Ok(i32::try_from(fd).is_ok_and(sys::isatty)));
+    m.set_native_fn("term_size", || -> RhaiResult<Dynamic> {
+        Ok(term_size(sys::window_size(1).or_else(|| sys::window_size(0))))
+    });
+    m.set_native_fn("term_size", |fd: i64| -> RhaiResult<Dynamic> {
+        Ok(term_size(i32::try_from(fd).ok().and_then(sys::window_size)))
+    });
     m.set_native_fn("run", |script: &str| {
         let script = to_shell(script)?;
         with_shell(|sh| {
@@ -1227,6 +1246,7 @@ fn new_engine() -> Engine {
     engine.register_static_module("sh", sh_module().into());
     engine.register_static_module("fs", super::fs::module().into());
     engine.register_static_module("json", super::json::module().into());
+    engine.register_static_module("style", super::style::module().into());
     engine.register_static_module("toml", super::toml::module().into());
     engine.register_static_module("vcs", super::vcs::module().into());
     engine.register_fn("last_index_of", |s: &str, pat: &str| -> i64 {

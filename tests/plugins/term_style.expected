@@ -1,0 +1,9 @@
+isatty: false false false false
+term_size: true true true
+sgr: true true true
+builtin role non-empty: true
+paint: hello
+scheme before clear: string
+scheme after clear: true
+sgr after clear: true
+load: 0
