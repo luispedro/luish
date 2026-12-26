@@ -1373,7 +1373,7 @@ fn capture_argv_opts(
                     None => {
                         if k == b"PATH" {
                             alt_path = None;
-                            let _ = sh.vars.unset(b"PATH");
+                            sh.vars.restore(b"PATH".to_vec(), None);
                             sh.hash.clear();
                         }
                     }

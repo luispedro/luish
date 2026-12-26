@@ -1764,14 +1764,19 @@ impl Host {
     }
 
     fn remove(&self, id: u32) {
-        let dir = self.plugins.borrow().iter().find(|p| p.id == id).map(|p| p.dir.clone());
+        let dir = self
+            .plugins
+            .borrow()
+            .iter()
+            .find(|p| p.id == id && !p.dir.is_empty() && p.abs == p.dir)
+            .map(|p| p.dir.clone());
         self.plugins.borrow_mut().retain(|p| p.id != id);
         self.hooks.borrow_mut().retain(|h| h.1.plugin != id);
         self.completers.borrow_mut().retain(|c| c.1.plugin != id);
         self.builtins.borrow_mut().retain(|b| b.1.plugin != id);
         self.widgets.borrow_mut().retain(|w| w.1.plugin != id);
         self.values.borrow_mut().remove_plugin(id);
-        if let Some(dir) = dir.filter(|d| !d.is_empty()) {
+        if let Some(dir) = dir {
             self.modules.borrow_mut().retain(|path, _| {
                 !(path == &dir
                     || (dir == b"/" && path.starts_with(b"/"))
@@ -1900,8 +1905,10 @@ impl Host {
                     Err(msg) => sh.error(format!("{}: {msg}", String::from_utf8_lossy(&h.path))),
                 },
                 Ok(Err(e)) => {
-                    if Self::report(sh, &h.path, &e) != 1 {
-                        break;
+                    let status = Self::report(sh, &h.path, &e);
+                    if status != 1 {
+                        sh.last_status = saved;
+                        return Ok(Some(status));
                     }
                 }
                 Err(flow) => {
@@ -2176,6 +2183,7 @@ impl Host {
                 let find = |name: &[u8]| completers.iter().find(|c| c.0 == name);
                 match find(&words[0]).or_else(|| find(DEFAULT_COMPLETER)) {
                     Some(c) => c.1.clone(),
+                    None if cwd.is_some() => break Ok(files(sh, &words[index])),
                     None => break Ok(Completion::Default),
                 }
             };

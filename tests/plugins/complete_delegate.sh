@@ -79,3 +79,5 @@ c 'bad dir y'
 echo "=== tilde in delegated dir"
 c 'wrap -C d inner files ~/a'
 c 'wrap -C d inner files ~/d/'
+echo "=== delegated dir with a command that has no completer"
+c 'wrap -C d other '

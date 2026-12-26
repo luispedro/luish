@@ -66,3 +66,8 @@ status 0
 ~/d/dfile 
 ~/d/inner/
 status 0
+=== delegated dir with a command that has no completer
+--- wrap -C d other 
+dfile 
+inner/
+status 0
