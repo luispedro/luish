@@ -231,6 +231,8 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
             .chain(args.iter().map(|a| a.as_bytes().to_vec()))
             .collect();
         let env = sh.vars.environ();
+        let deadline = super::rhai::deadline();
+        let own_pgrp = deadline.is_some();
         let Ok(pid) = sh.fork_or_error() else {
             sys::close(r);
             sys::close(w);
@@ -238,6 +240,9 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
         };
         if pid == 0 {
             super::rhai::reset_child();
+            if own_pgrp {
+                let _ = sys::setpgid(0, 0);
+            }
             sys::close(r);
             let _ = sys::dup_to_stdio(w, 1);
             if let Ok(null) = sys::open(b"/dev/null", libc::O_RDWR, 0) {
@@ -256,14 +261,23 @@ fn git(dir: &[u8], args: &[&str]) -> RhaiResult<Option<Vec<u8>>> {
             let _ = sh.with_command_path(b"git", None, |_, path| Err::<(), i32>(sys::execve(path, &argv, &env)));
             sys::exit(127);
         }
+        if own_pgrp {
+            let _ = sys::setpgid(pid, pid);
+        }
         sys::close(w);
-        let (mut read, stop) = super::read_pipes_until(&[r], super::rhai::deadline());
+        let (mut read, stop) = super::read_pipes_until(&[r], deadline);
         if let Some(reason) = stop {
-            super::terminate_child(sh, pid, false);
+            super::terminate_child(sh, pid, own_pgrp);
             return super::rhai::stop_err(reason);
         }
         let out = read.swap_remove(0);
-        Ok((sh.wait_for(pid) == 0).then_some(out))
+        match super::wait_child_until(sh, pid, deadline) {
+            Ok(status) => Ok((status == 0).then_some(out)),
+            Err(reason) => {
+                super::terminate_child(sh, pid, own_pgrp);
+                super::rhai::stop_err(reason)
+            }
+        }
     })
 }
 

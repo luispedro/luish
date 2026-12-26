@@ -358,7 +358,11 @@ pub fn poll_until(fds: &mut [libc::pollfd], deadline: Option<std::time::Instant>
             None => -1,
             Some(d) => {
                 let rem = d.saturating_duration_since(std::time::Instant::now());
-                rem.as_millis().min(i32::MAX as u128) as i32
+                if rem.is_zero() {
+                    0
+                } else {
+                    rem.as_millis().clamp(1, i32::MAX as u128) as i32
+                }
             }
         };
         // SAFETY: a valid array of `pollfd`s, of the length given.
@@ -367,7 +371,10 @@ pub fn poll_until(fds: &mut [libc::pollfd], deadline: Option<std::time::Instant>
             return Ok(true);
         }
         if r == 0 {
-            return Ok(false);
+            if deadline.is_none_or(|d| std::time::Instant::now() >= d) {
+                return Ok(false);
+            }
+            continue;
         }
         let e = errno();
         if e != libc::EINTR {

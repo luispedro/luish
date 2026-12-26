@@ -1136,6 +1136,8 @@ pub fn post_rc_hooks(sh: &mut Shell) {
 /// and its output. Its standard error is the shell's.
 fn capture(sh: &mut Shell, script: &[u8]) -> Result<(i32, Vec<u8>), &'static str> {
     use crate::sys;
+    let deadline = rhai::deadline();
+    let own_pgrp = deadline.is_some();
     let Ok((r, w)) = sys::pipe() else {
         return Err("cannot create a pipe");
     };
@@ -1149,19 +1151,31 @@ fn capture(sh: &mut Shell, script: &[u8]) -> Result<(i32, Vec<u8>), &'static str
     };
     if pid == 0 {
         rhai::reset_child();
+        if own_pgrp {
+            let _ = sys::setpgid(0, 0);
+        }
         sys::close(r);
         let _ = sys::dup_to_stdio(w, 1);
         let res = sh.run_string(script);
         sh.child_exit(res);
     }
+    if own_pgrp {
+        let _ = sys::setpgid(pid, pid);
+    }
     sys::close(w);
-    let (mut read, stop) = read_pipes_until(&[r], rhai::deadline());
+    let (mut read, stop) = read_pipes_until(&[r], deadline);
     if let Some(reason) = stop {
-        terminate_child(sh, pid, false);
+        terminate_child(sh, pid, own_pgrp);
         return Err(reason);
     }
     let out = read.swap_remove(0);
-    Ok((sh.wait_for(pid), out))
+    match wait_child_until(sh, pid, deadline) {
+        Ok(status) => Ok((status, out)),
+        Err(reason) => {
+            terminate_child(sh, pid, own_pgrp);
+            Err(reason)
+        }
+    }
 }
 
 /// Where the standard error of a program run by [`capture_argv`] goes.
@@ -1273,6 +1287,7 @@ fn capture_argv_opts(
     }
     let outer = rhai::deadline();
     let call_deadline = timeout.map(|d| std::time::Instant::now() + d);
+    let call_wins = call_deadline.is_some_and(|c| outer.is_none_or(|o| c < o));
     let effective = match (outer, call_deadline) {
         (Some(o), Some(c)) => Some(o.min(c)),
         (o, c) => o.or(c),
@@ -1403,8 +1418,7 @@ fn capture_argv_opts(
     let out = read.pop().unwrap_or_default();
     let handle_stop = |sh: &mut Shell, reason: &'static str, out: Vec<u8>, err: Vec<u8>| {
         terminate_child(sh, pid, own_pgrp);
-        if reason == rhai::TIMEOUT && call_deadline.is_some() && !outer.is_some_and(|o| std::time::Instant::now() >= o)
-        {
+        if reason == rhai::TIMEOUT && call_wins {
             Ok((TIMEOUT_STATUS, out, err))
         } else {
             Err(reason)
@@ -1420,7 +1434,11 @@ fn capture_argv_opts(
 }
 
 #[cfg(feature = "plugins")]
-fn wait_child_until(sh: &mut Shell, pid: i32, deadline: Option<std::time::Instant>) -> Result<i32, &'static str> {
+pub(super) fn wait_child_until(
+    sh: &mut Shell,
+    pid: i32,
+    deadline: Option<std::time::Instant>,
+) -> Result<i32, &'static str> {
     let Some(deadline) = deadline else {
         return Ok(sh.wait_for(pid));
     };
@@ -1492,7 +1510,11 @@ pub(super) fn read_pipes_until(
     use crate::sys;
     let mut data = vec![Vec::new(); fds.len()];
     let mut open: Vec<usize> = (0..fds.len()).collect();
+    /// Maximum bytes buffered across stdout/stderr pipes in a single capture
+    /// call, preventing runaway child output from bypassing the Rhai RSS cap.
+    const MAX_CAPTURE_BYTES: usize = 128 << 20;
     let mut buf = [0u8; 4096];
+    let mut total: usize = 0;
     let mut stop = None;
     while !open.is_empty() {
         let mut polled: Vec<_> = open
@@ -1522,9 +1544,17 @@ pub(super) fn read_pipes_until(
                 continue;
             }
             if let Ok(n @ 1..) = sys::read(fds[i], &mut buf, false) {
+                total = total.saturating_add(n);
+                if total > MAX_CAPTURE_BYTES {
+                    stop = Some(rhai::MEMORY_EXCEEDED);
+                    break;
+                }
                 data[i].extend_from_slice(&buf[..n]);
                 still.push(i);
             }
+        }
+        if stop.is_some() {
+            break;
         }
         open = still;
     }

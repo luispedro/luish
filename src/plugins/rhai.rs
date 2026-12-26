@@ -133,7 +133,7 @@ thread_local! {
 const EXITING: &str = "luish:exit";
 pub(super) const INTERRUPTED: &str = "luish:interrupt";
 pub(super) const TIMEOUT: &str = "luish:timeout";
-const MEMORY_EXCEEDED: &str = "luish:memory";
+pub(super) const MEMORY_EXCEEDED: &str = "luish:memory";
 
 pub(super) fn deadline() -> Option<Instant> {
     DEADLINE.get()
@@ -511,7 +511,7 @@ fn register(f: FnPtr, add: impl FnOnce(&Host, Callback)) -> RhaiResult<()> {
 fn capture_sh(sh: &mut Shell, script: &[u8]) -> RhaiResult<rhai::Map> {
     match super::capture(sh, script) {
         Ok((status, out)) => Ok(captured(status, out, None)),
-        Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
+        Err(why @ (TIMEOUT | INTERRUPTED | MEMORY_EXCEEDED)) => stop_err(why),
         Err(e) => error(format!("capture_sh: {e}")),
     }
 }
@@ -674,7 +674,7 @@ fn capture(argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<rhai::Map> {
             out,
             (opts.stderr == super::Stderr::Return).then_some(err),
         )),
-        Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
+        Err(why @ (TIMEOUT | INTERRUPTED | MEMORY_EXCEEDED)) => stop_err(why),
         Err(e) => error(format!("capture: {e}")),
     })
 }
@@ -704,7 +704,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<
             };
             return match super::capture_argv_opts(sh, &words, spec) {
                 Ok((status, out, err)) => Ok(result(status, out, err)),
-                Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
+                Err(why @ (TIMEOUT | INTERRUPTED | MEMORY_EXCEEDED)) => stop_err(why),
                 Err(e) => error(format!("capture_cached: {e}")),
             };
         }
@@ -742,7 +742,7 @@ fn capture_cached(ttl: i64, argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<
                     .insert(key, ttl as u64, status, out, err, Instant::now());
                 Ok(r)
             }
-            Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
+            Err(why @ (TIMEOUT | INTERRUPTED | MEMORY_EXCEEDED)) => stop_err(why),
             Err(e) => error(format!("capture_cached: {e}")),
         }
     })
@@ -2661,6 +2661,10 @@ mod tests {
                 stdin: None,
             },
         );
+        assert_eq!(res, Err(TIMEOUT));
+        // `sh::capture_sh` also enforces the active deadline after stdout closes.
+        let _guard2 = DeadlineGuard::push(Duration::from_millis(100));
+        let res = super::super::capture(&mut sh, b"exec >/dev/null 2>&1; sleep 30");
         assert_eq!(res, Err(TIMEOUT));
     }
 
