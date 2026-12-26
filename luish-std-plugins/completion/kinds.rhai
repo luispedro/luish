@@ -63,7 +63,7 @@ fn listing(cur, prefix, dirs_only) {
     let g = glob_dir(parts);
     let out = [];
     for n in sh::glob("*(" + g[1] + (if dirs_only { "-/M)" } else { "-M)" }), g[0]) {
-        out.push(if n.ends_with("/") { #{value: n, suffix: ""} } else { n });
+        out.push(if n.ends_with("/") { #{value: n, suffix: "", kind: "dir"} } else { n });
     }
     #{prefix: prefix + parts[0], candidates: out}
 }
@@ -76,7 +76,7 @@ fn files_matching(cur, pattern) {
     let g = glob_dir(parts);
     let out = [];
     for n in sh::glob("*(" + g[1] + "-/M)", g[0]) {
-        out.push(#{value: n, suffix: ""});
+        out.push(#{value: n, suffix: "", kind: "dir"});
     }
     if pattern != "" {
         out += sh::glob(pattern + "(" + g[1] + "^-/)", g[0]);
@@ -172,6 +172,30 @@ fn sep_list(cur, sep, candidates) {
 // present before it.
 fn comma_list(cur, candidates) {
     sep_list(cur, ",", candidates)
+}
+
+// The paths in `list` that start with `cur`, collapsed one directory at a
+// time, with `suffix: ""` and `kind: "dir"` on directories.
+fn by_directory(list, cur) {
+    let out = [];
+    let seen = #{};
+    for f in list {
+        if f == "" || !f.starts_with(cur) || (f == cur && f.ends_with("/")) || seen.contains(f) {
+            continue;
+        }
+        let slash = f.sub_string(cur.len()).index_of("/");
+        if slash < 0 || cur.len() + slash + 1 == f.len() {
+            seen[f] = true;
+            out.push(if f.ends_with("/") { #{value: f, suffix: "", kind: "dir"} } else { f });
+        } else {
+            let d = f.sub_string(0, cur.len() + slash + 1);
+            if !seen.contains(d) {
+                seen[d] = true;
+                out.push(#{value: d, suffix: "", kind: "dir"});
+            }
+        }
+    }
+    out
 }
 
 fn dirs(cur) {
@@ -593,20 +617,7 @@ fn members(cur, words) {
     if r.status != 0 {
         return [];
     }
-    let out = [];
-    let seen = #{};
-    for m in r.out.split("\n") {
-        if !m.starts_with(cur) || m == cur {
-            continue;
-        }
-        let slash = m.sub_string(cur.len()).index_of("/");
-        let v = if slash < 0 || cur.len() + slash + 1 == m.len() { m } else { m.sub_string(0, cur.len() + slash + 1) };
-        if !seen.contains(v) {
-            seen[v] = true;
-            out.push(if v.ends_with("/") { #{value: v, suffix: ""} } else { v });
-        }
-    }
-    out
+    by_directory(r.out.split("\n"), cur)
 }
 
 // dd's operands, and their values after `=`.

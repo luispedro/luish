@@ -731,6 +731,7 @@ Std's `kinds` module (`import "@std/completion/kinds" as kinds;`) provides reusa
 | `kinds::compressed(suffixes)` | Expands `suffixes` with `.gz`, `.bz2`, `.xz`, and `.zst`. |
 | `kinds::with_words(listing, words)` | Appends keyword candidates (`"word"`, `["word", "desc"]`, or candidate maps) to a file listing when `listing.prefix == ""`, deduplicating existing entries. |
 | `kinds::sep_list(cur, sep, candidates)`, `kinds::comma_list(cur, candidates)` | Completes the item after the last `sep` (or `,`) in `cur`, excluding items already present before it. |
+| `kinds::by_directory(paths, cur)` | Collapses a flat list of `paths` starting with `cur` one directory level at a time, with `suffix: ""` and `kind: "dir"` on directories. |
 | `kinds::home()`, `kinds::tilde(p)`, `kinds::xdg_config()`, `kinds::xdg_data()`, `kinds::xdg_cache()` | Home, leading-`~` expansion, and XDG base directories (ignoring empty or relative `XDG_*` values). |
 | `kinds::is_name(s)` | True if `s` is non-empty, doesn't start with `-`, and contains only `[A-Za-z0-9._-]`. |
 | `kinds::opt_last(ctx, words, short, long)` | The last value passed to an option, from `ctx.opt_values` (falling back to scanning `words`). |

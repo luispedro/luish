@@ -34,20 +34,7 @@ fn zip_members(cur, words, ctx) {
     if r.status != 0 {
         return ();
     }
-    let out = [];
-    let seen = #{};
-    for m in r.out.split("\n") {
-        if !m.starts_with(cur) || m == cur {
-            continue;
-        }
-        let slash = m.sub_string(cur.len()).index_of("/");
-        let v = if slash < 0 || cur.len() + slash + 1 == m.len() { m } else { m.sub_string(0, cur.len() + slash + 1) };
-        if !seen.contains(v) {
-            seen[v] = true;
-            out.push(if v.ends_with("/") { #{value: v, suffix: ""} } else { v });
-        }
-    }
-    out
+    kinds::by_directory(r.out.split("\n"), cur)
 }
 
 // The file systems the kernel knows.

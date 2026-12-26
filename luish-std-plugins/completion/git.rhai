@@ -9,6 +9,8 @@
 // git runs with the options of the command line that choose the repository
 // (`-C DIR`, `--git-dir=DIR`, ...), so that `alias g='git -C ~/src'` works.
 
+import "kinds" as kinds;
+
 // The options of git itself that take the next word as their value.
 fn takes_value(w) {
     w in ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"]
@@ -189,30 +191,7 @@ fn worktrees(g) {
 // directory at a time: a file under a directory that the word doesn't
 // reach yet gives the directory.
 fn files(g, args, cur) {
-    by_directory(git_lines(g, ["-c", "core.quotePath=false"] + args), cur)
-}
-
-// The paths `list` that start with `cur`, one directory at a time.
-fn by_directory(list, cur) {
-    let out = [];
-    let seen = #{};
-    for f in list {
-        if f == "" || !f.starts_with(cur) || seen.contains(f) {
-            continue;
-        }
-        let slash = f.sub_string(cur.len()).index_of('/');
-        if slash < 0 {
-            seen[f] = true;
-            out.push(f);
-        } else {
-            let d = f.sub_string(0, cur.len() + slash + 1);
-            if !seen.contains(d) {
-                seen[d] = true;
-                out.push(#{value: d, suffix: ""});
-            }
-        }
-    }
-    out
+    kinds::by_directory(git_lines(g, ["-c", "core.quotePath=false"] + args), cur)
 }
 
 fn tracked(g, cur) {
@@ -236,7 +215,7 @@ fn submodules(g, cur) {
             paths.push(l.sub_string(l.index_of('\t') + 1));
         }
     }
-    by_directory(paths, cur)
+    kinds::by_directory(paths, cur)
 }
 
 // The commands of `git submodule`.
