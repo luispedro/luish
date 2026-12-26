@@ -21,7 +21,7 @@ use super::capture_cache::{self, CaptureCache};
 use super::value_cache::{self, ValueCache};
 use super::{HookArg, HookKind, Loading, OptValue, PluginOptions};
 use crate::expand::{pattern::Pattern, split::XChar};
-use crate::interactive::{Candidate, CandidateKind, Completion, DEFAULT_COMPLETER, Suffix};
+use crate::interactive::{Candidate, CandidateKind, Completion, DEFAULT_COMPLETER, Suffix, keys::Edit};
 use crate::prompt::Prompt;
 use crate::shell::{ExecResult, Flow, Shell};
 use crate::vars::{Assoc, Value};
@@ -99,6 +99,8 @@ pub struct Host {
     completers: RefCell<Vec<(Vec<u8>, Callback)>>,
     /// The built-ins that extensions registered, by name.
     builtins: RefCell<Vec<(Vec<u8>, Callback)>>,
+    /// The custom line-editor widgets that extensions registered, by name.
+    widgets: RefCell<Vec<(Vec<u8>, Callback)>>,
     next_id: Cell<u32>,
     /// The hook kinds whose hooks are running, so that a hook doesn't
     /// trigger itself (a `chpwd` hook that runs `cd`).
@@ -1092,6 +1094,25 @@ fn sh_module() -> Module {
             builtins.push((name, cb));
         })
     });
+    m.set_native_fn("widget", |name: &str, f: FnPtr| {
+        let name = to_shell(name)?;
+        if name.is_empty()
+            || name[0] == b'-'
+            || !name
+                .iter()
+                .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+        {
+            return error(format!("widget: {}: bad widget name", to_str(&name)));
+        }
+        if crate::interactive::keys::is_builtin_widget(&name) {
+            return error(format!("widget: {}: is a built-in widget", to_str(&name)));
+        }
+        register(f, |host, cb| {
+            let mut widgets = host.widgets.borrow_mut();
+            widgets.retain(|w| w.0 != name);
+            widgets.push((name, cb));
+        })
+    });
     m.set_native_fn("read_line", read_line);
     m.set_native_fn("capture", |argv: rhai::Array| capture(argv, CaptureOpts::default()));
     m.set_native_fn("capture", |argv: rhai::Array, stderr: &str| {
@@ -1448,6 +1469,7 @@ impl Host {
             hooks: RefCell::new(Vec::new()),
             completers: RefCell::new(Vec::new()),
             builtins: RefCell::new(Vec::new()),
+            widgets: RefCell::new(Vec::new()),
             next_id: Cell::new(1),
             running: RefCell::new(Vec::new()),
             modules: RefCell::new(HashMap::new()),
@@ -1746,6 +1768,7 @@ impl Host {
         self.hooks.borrow_mut().retain(|h| h.1.plugin != id);
         self.completers.borrow_mut().retain(|c| c.1.plugin != id);
         self.builtins.borrow_mut().retain(|b| b.1.plugin != id);
+        self.widgets.borrow_mut().retain(|w| w.1.plugin != id);
         self.values.borrow_mut().remove_plugin(id);
         if let Some(dir) = dir.filter(|d| !d.is_empty()) {
             self.modules.borrow_mut().retain(|path, _| {
@@ -2204,6 +2227,136 @@ impl Host {
         }
         r
     }
+
+    pub fn has_widget(&self, name: &[u8]) -> bool {
+        self.widgets.borrow().iter().any(|w| w.0 == name)
+    }
+
+    pub fn widget_names(&self) -> Vec<Vec<u8>> {
+        self.widgets.borrow().iter().map(|w| w.0.clone()).collect()
+    }
+
+    /// Runs the custom line-editor widget `name` on `(line, pos)`.
+    /// An error is reported below the command line, leaving the buffer
+    /// unchanged. `$?` is kept.
+    pub fn run_widget(&self, sh: &mut Shell, name: &[u8], line: &str, pos: usize) -> Result<Option<Edit>, Flow> {
+        let Some(cb) = self.widgets.borrow().iter().find(|w| w.0 == name).map(|w| w.1.clone()) else {
+            return Ok(None);
+        };
+        let saved = sh.last_status;
+        let _deadline = DeadlineGuard::push(HOOK_BUDGET);
+        let args: Vec<Dynamic> = if cb.takes_arg {
+            let mut m = rhai::Map::new();
+            m.insert("buffer".into(), line.to_owned().into());
+            m.insert("cursor".into(), (line[..pos].chars().count() as i64).into());
+            vec![m.into()]
+        } else {
+            Vec::new()
+        };
+        let r = enter(sh, cb.plugin, || cb.f.call::<Dynamic>(self.engine(), &cb.ast, args));
+        sh.last_status = saved;
+        match r?.and_then(|v| widget_edit(v, line, pos)) {
+            Ok(edit) => Ok(edit),
+            Err(e) => {
+                if sh.opt(crate::options::Opt::Interactive) {
+                    sys::write_all(2, b"\n");
+                }
+                Self::report(sh, &cb.path, &e);
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Converts a character index (clamped to `0..=s.chars().count()`) to a
+/// UTF-8 byte offset in `s`.
+fn char_to_byte(s: &str, idx: i64) -> usize {
+    if idx <= 0 {
+        return 0;
+    }
+    s.char_indices().nth(idx as usize).map_or(s.len(), |(byte, _)| byte)
+}
+
+/// Interprets what a custom line-editor widget returned (`()`, a string, or
+/// a map with optional `buffer`/`insert` and `cursor`) as an [`Edit`].
+fn widget_edit(r: Dynamic, line: &str, pos: usize) -> RhaiResult<Option<Edit>> {
+    if r.is_unit() {
+        return Ok(None);
+    }
+    if let Ok(s) = r.clone().into_immutable_string() {
+        let text = s.into_owned();
+        let new_pos = text.len();
+        return Ok(Some(Edit {
+            range: 0..line.len(),
+            text,
+            pos: new_pos,
+        }));
+    }
+    let Some(map) = r.try_cast::<rhai::Map>() else {
+        return error("a widget must return a string, a map or ()");
+    };
+    let mut buffer: Option<String> = None;
+    let mut insert: Option<String> = None;
+    let mut cursor: Option<i64> = None;
+    for (k, v) in map {
+        match k.as_str() {
+            "buffer" => {
+                let Ok(s) = v.into_immutable_string() else {
+                    return error("widget: buffer must be a string");
+                };
+                buffer = Some(s.into_owned());
+            }
+            "insert" => {
+                let Ok(s) = v.into_immutable_string() else {
+                    return error("widget: insert must be a string");
+                };
+                insert = Some(s.into_owned());
+            }
+            "cursor" => {
+                let Ok(n) = v.as_int() else {
+                    return error("widget: cursor must be an integer");
+                };
+                cursor = Some(n);
+            }
+            other => return error(format!("widget: unknown key: {other}")),
+        }
+    }
+    if buffer.is_some() && insert.is_some() {
+        return error("widget: cannot set both buffer and insert");
+    }
+    if let Some(text) = buffer {
+        let new_pos = cursor.map_or(text.len(), |c| char_to_byte(&text, c));
+        return Ok(Some(Edit {
+            range: 0..line.len(),
+            text,
+            pos: new_pos,
+        }));
+    }
+    if let Some(text) = insert {
+        let new_pos = match cursor {
+            None => pos + text.len(),
+            Some(c) => {
+                let mut full = String::with_capacity(line.len() + text.len());
+                full.push_str(&line[..pos]);
+                full.push_str(&text);
+                full.push_str(&line[pos..]);
+                char_to_byte(&full, c)
+            }
+        };
+        return Ok(Some(Edit {
+            range: pos..pos,
+            text,
+            pos: new_pos,
+        }));
+    }
+    if let Some(c) = cursor {
+        return Ok(Some(Edit {
+            range: pos..pos,
+            text: String::new(),
+            pos: char_to_byte(line, c),
+        }));
+    }
+    Ok(None)
 }
 
 /// The files that complete `word` in the current directory (or under `~` /
@@ -2507,5 +2660,84 @@ mod tests {
             .unwrap_err();
         RSS_LIMIT.set(prev);
         assert_eq!(stopped(&err).as_deref(), Some(MEMORY_EXCEEDED));
+    }
+
+    #[test]
+    fn widget_edit_shapes_and_utf8() {
+        let engine = new_engine();
+        let eval = |code: &str| engine.eval::<Dynamic>(code).unwrap();
+
+        assert_eq!(widget_edit(eval("()"), "hello", 2).unwrap(), None);
+        assert_eq!(widget_edit(eval("#{}"), "hello", 2).unwrap(), None);
+
+        // String replaces whole buffer, cursor at end.
+        assert_eq!(
+            widget_edit(eval(r#""sudo hi""#), "hi", 1).unwrap(),
+            Some(Edit {
+                range: 0..2,
+                text: "sudo hi".into(),
+                pos: 7,
+            })
+        );
+
+        // Multibyte UTF-8 cursor index is measured in chars and clamped.
+        assert_eq!(
+            widget_edit(eval(r#"#{buffer: "aé🚀z", cursor: 2}"#), "x", 0).unwrap(),
+            Some(Edit {
+                range: 0..1,
+                text: "aé🚀z".into(),
+                pos: "aé".len(),
+            })
+        );
+        assert_eq!(
+            widget_edit(eval(r#"#{buffer: "aé", cursor: -5}"#), "x", 0).unwrap(),
+            Some(Edit {
+                range: 0..1,
+                text: "aé".into(),
+                pos: 0,
+            })
+        );
+        assert_eq!(
+            widget_edit(eval(r#"#{buffer: "aé", cursor: 99}"#), "x", 0).unwrap(),
+            Some(Edit {
+                range: 0..1,
+                text: "aé".into(),
+                pos: "aé".len(),
+            })
+        );
+
+        // Insert at cursor, with default and explicit cursor.
+        assert_eq!(
+            widget_edit(eval(r#"#{insert: "é"}"#), "ab", 1).unwrap(),
+            Some(Edit {
+                range: 1..1,
+                text: "é".into(),
+                pos: 1 + "é".len(),
+            })
+        );
+        assert_eq!(
+            widget_edit(eval(r#"#{insert: "é", cursor: 1}"#), "ab", 1).unwrap(),
+            Some(Edit {
+                range: 1..1,
+                text: "é".into(),
+                pos: 1,
+            })
+        );
+
+        // Cursor-only move.
+        assert_eq!(
+            widget_edit(eval("#{cursor: 1}"), "aé", 3).unwrap(),
+            Some(Edit {
+                range: 3..3,
+                text: String::new(),
+                pos: 1,
+            })
+        );
+
+        // Validation errors.
+        assert!(widget_edit(eval("42"), "x", 0).is_err());
+        assert!(widget_edit(eval(r#"#{buffer: "a", insert: "b"}"#), "x", 0).is_err());
+        assert!(widget_edit(eval(r#"#{unknown: 1}"#), "x", 0).is_err());
+        assert!(widget_edit(eval(r#"#{cursor: "1"}"#), "x", 0).is_err());
     }
 }

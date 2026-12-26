@@ -31,6 +31,7 @@
 //! defaults), so that `savestate` can save it; the line editor gets a copy
 //! before each prompt when it has changed.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -223,28 +224,28 @@ fn default_for(keys: &[KeyEvent]) -> Option<&'static str> {
 /// or (None) given back to rustyline.
 #[derive(Default, Clone)]
 pub struct Keymap {
-    changes: Vec<(Keys, Option<&'static str>)>,
+    changes: Vec<(Keys, Option<Cow<'static, str>>)>,
     /// Counts the changes, so that the line editor copies the keymap only
     /// when it has changed.
     version: u64,
 }
 
 impl Keymap {
-    fn set(&mut self, keys: Keys, widget: Option<&'static str>) {
+    fn set(&mut self, keys: Keys, widget: Option<Cow<'static, str>>) {
         self.version += 1;
         self.changes.retain(|c| c.0 != keys);
         let default = default_for(&keys);
-        if widget != default {
+        if widget.as_deref() != default {
             self.changes.push((keys, widget));
         }
     }
 
     /// The bindings in effect, sorted by how their sequences are written.
-    fn bindings(&self) -> Vec<(String, &'static str)> {
-        let mut map: HashMap<Keys, &'static str> = defaults().collect();
+    fn bindings(&self) -> Vec<(String, Cow<'static, str>)> {
+        let mut map: HashMap<Keys, Cow<'static, str>> = defaults().map(|(k, w)| (k, Cow::Borrowed(w))).collect();
         for (k, w) in &self.changes {
             match w {
-                Some(w) => map.insert(k.clone(), w),
+                Some(w) => map.insert(k.clone(), w.clone()),
                 None => map.remove(k),
             };
         }
@@ -256,8 +257,11 @@ impl Keymap {
 
     /// The changes, with each sequence as `bindkey` shows it, and the
     /// version (for the SSH mode's client).
-    pub fn to_wire(&self) -> (u64, Vec<(String, Option<&'static str>)>) {
-        (self.version, self.changes.iter().map(|(k, w)| (show(k), *w)).collect())
+    pub fn to_wire(&self) -> (u64, Vec<(String, Option<&str>)>) {
+        (
+            self.version,
+            self.changes.iter().map(|(k, w)| (show(k), w.as_deref())).collect(),
+        )
     }
 
     /// The keymap that `to_wire` gave. Sequences or widgets that this luish
@@ -267,7 +271,7 @@ impl Keymap {
             .filter_map(|(seq, w)| {
                 let keys = decode(&parse(seq.as_bytes()).ok()?)?;
                 let w = match w {
-                    Some(w) => Some(widget(w.as_bytes())?.0),
+                    Some(w) => Some(Cow::Borrowed(widget(w.as_bytes())?.0)),
                     None => None,
                 };
                 Some((keys, w))
@@ -707,7 +711,7 @@ fn show(keys: &[KeyEvent]) -> String {
 #[derive(Default)]
 pub struct State {
     /// The keymap in effect.
-    keymap: HashMap<Keys, &'static str>,
+    keymap: HashMap<Keys, Cow<'static, str>>,
     /// The version of the shell's `Keymap` it was made from.
     version: Option<u64>,
     /// The sequences given a handler in rustyline.
@@ -737,6 +741,7 @@ pub struct State {
 pub enum Pending {
     InsertLastWord,
     Edit(Edit),
+    Widget(String),
 }
 
 struct LastWord {
@@ -753,10 +758,10 @@ impl State {
     fn update(&mut self, keymap: &Keymap, wordchars: Option<String>) {
         if self.version != Some(keymap.version) {
             self.version = Some(keymap.version);
-            self.keymap = defaults().collect();
+            self.keymap = defaults().map(|(k, w)| (k, Cow::Borrowed(w))).collect();
             for (k, w) in &keymap.changes {
                 match w {
-                    Some(w) => self.keymap.insert(k.clone(), w),
+                    Some(w) => self.keymap.insert(k.clone(), w.clone()),
                     None => self.keymap.remove(k),
                 };
             }
@@ -777,7 +782,10 @@ impl State {
     }
 
     fn run(&mut self, name: &str, n: RepeatCount, ctx: &EventContext) -> Option<Cmd> {
-        let (_, action) = widget(name.as_bytes())?;
+        let Some((_, action)) = widget(name.as_bytes()) else {
+            self.pending = Some(Pending::Widget(name.to_owned()));
+            return Some(Cmd::Complete);
+        };
         let (line, pos) = (ctx.line(), ctx.pos());
         Some(match action {
             Action::Cmd(f) => f(n),
@@ -856,11 +864,12 @@ impl State {
 }
 
 /// An edit that the completer makes (`Completer::update`), for what
-/// rustyline's commands can't do: removes `range` and puts the cursor at
-/// `pos`.
+/// rustyline's commands can't do: replaces `range` with `text` and puts
+/// the cursor at `pos`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Edit {
     pub range: Range<usize>,
+    pub text: String,
     pub pos: usize,
 }
 
@@ -950,12 +959,14 @@ fn word_cmd(line: &str, pos: usize, op: WordOp, n: RepeatCount, is_word: impl Fn
         (None, None) if kill => {
             return Err(Edit {
                 range: t.min(pos)..t.max(pos),
+                text: String::new(),
                 pos: t.min(pos),
             });
         }
         (None, None) => {
             return Err(Edit {
                 range: pos..pos,
+                text: String::new(),
                 pos: t,
             });
         }
@@ -1033,8 +1044,8 @@ impl ConditionalEventHandler for Dispatch {
             return None;
         }
         let mut st = self.state.lock().ok()?;
-        let name = *st.keymap.get(keys)?;
-        st.run(name, n, ctx)
+        let name = st.keymap.get(keys)?.clone();
+        st.run(&name, n, ctx)
     }
 }
 
@@ -1194,8 +1205,8 @@ pub fn run(sh: &mut Shell, name: &[u8], args: &[Vec<u8>]) -> ExecResult {
             let shown = show(&k);
             let w = (sh.keymap.bindings().into_iter())
                 .find(|(s, _)| *s == shown)
-                .map_or("undefined-key", |(_, w)| w);
-            Ok(sh.out_status(line(&shown, w).as_bytes()))
+                .map_or(Cow::Borrowed("undefined-key"), |(_, w)| w);
+            Ok(sh.out_status(line(&shown, &w).as_bytes()))
         }
         [seq, w] => match bind_widget(sh, seq, w) {
             Ok(()) => Ok(0),
@@ -1211,11 +1222,23 @@ pub fn run(sh: &mut Shell, name: &[u8], args: &[Vec<u8>]) -> ExecResult {
     }
 }
 
+/// Whether `name` is a built-in line-editor widget.
+#[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+pub fn is_builtin_widget(name: &[u8]) -> bool {
+    widget(name).is_some()
+}
+
 /// Binds the key sequence `seq` (as `bindkey` takes it) to the widget `w`
 /// (for `bindkey` and config.toml's `bindkey` table).
 pub fn bind_widget(sh: &mut Shell, seq: &[u8], w: &[u8]) -> Result<(), String> {
     let k = sequence(seq)?;
-    let (w, _) = widget(w).ok_or_else(|| format!("no such widget `{}'", String::from_utf8_lossy(w)))?;
+    let w = if let Some((name, _)) = widget(w) {
+        Cow::Borrowed(name)
+    } else if crate::plugins::has_widget(sh, w) {
+        Cow::Owned(String::from_utf8_lossy(w).into_owned())
+    } else {
+        return Err(format!("no such widget `{}'", String::from_utf8_lossy(w)));
+    };
     sh.keymap.set(k, Some(w));
     Ok(())
 }
@@ -1318,16 +1341,16 @@ mod tests {
     #[test]
     fn keymap_changes() {
         let mut k = Keymap::default();
-        k.set(keys("^[[A"), Some("up-line-or-history"));
-        k.set(keys("^X^E"), Some("undo"));
+        k.set(keys("^[[A"), Some(Cow::Borrowed("up-line-or-history")));
+        k.set(keys("^X^E"), Some(Cow::Borrowed("undo")));
         k.set(keys("^W"), None);
         let b = k.bindings();
-        assert!(b.contains(&("^[[A".into(), "up-line-or-history")));
-        assert!(b.contains(&("^X^E".into(), "undo")));
+        assert!(b.contains(&("^[[A".into(), Cow::Borrowed("up-line-or-history"))));
+        assert!(b.contains(&("^X^E".into(), Cow::Borrowed("undo"))));
         assert!(!b.iter().any(|(s, _)| s == "^W"));
         assert_eq!(k.state().len(), 3);
         // Back to the default: no longer a change.
-        k.set(keys("^[OA"), Some("history-beginning-search-backward"));
+        k.set(keys("^[OA"), Some(Cow::Borrowed("history-beginning-search-backward")));
         assert_eq!(k.state().len(), 2);
         assert_eq!(
             restore_command(b"^W"),

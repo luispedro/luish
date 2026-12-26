@@ -203,6 +203,7 @@ pub fn init_editor() -> bool {
     helper.ask = Some(ask);
     helper.expand = Some(expand);
     helper.subscripts = Some(subscripts);
+    helper.run_widget = Some(run_widget);
     install_editor(helper)
 }
 
@@ -391,6 +392,7 @@ fn names(sh: &Shell) -> Names {
         home: sh.get_var(b"HOME"),
         completers: crate::plugins::completer_names(sh),
         builtins: crate::plugins::builtin_names(sh),
+        widgets: crate::plugins::widget_names(sh),
         jobs: (sh.jobs.order().iter())
             .map(|&i| (JobTable::number(i), sh.jobs.get(i).text().into_bytes()))
             .collect(),
@@ -467,6 +469,28 @@ fn ask(words: &[Vec<u8>], index: usize) -> Completion {
             Completion::Failed
         }
         Err(_) => Completion::Failed,
+    }
+}
+
+/// Runs an extension's custom line-editor widget for the editor.
+fn run_widget(name: &str, line: &str, pos: usize) -> Option<keys::Edit> {
+    let p = SHELL.get();
+    if p.is_null() || EXIT.get().is_some() {
+        return None;
+    }
+    let _guard = ShellGuard::set(std::ptr::null_mut());
+    // SAFETY: as in `ask`.
+    let sh = unsafe { &mut *p };
+    let jobctl = sh.jobctl.take();
+    let r = crate::plugins::run_widget(sh, name.as_bytes(), line, pos);
+    sh.jobctl = jobctl;
+    match r {
+        Ok(edit) => edit,
+        Err(Flow::Exit(n)) => {
+            EXIT.set(Some(n));
+            None
+        }
+        Err(_) => None,
     }
 }
 

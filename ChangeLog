@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: add custom line-editor widgets (`sh::widget`), bindable via `bindkey` and `config.toml`/`plugin.toml` `[bindkey]`
     * Plugins: add `command-not-found` hook for Rhai extensions
     * Plugins: scope `sh::cache_get`/`sh::cache_put` by calling module/file so shared library modules share caches without colliding with callers
     * std.completion: fix `apt-get dist-upgrade`, dead `values` keys, and unmapped non-file options caught by `lib::check_spec`

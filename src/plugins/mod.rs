@@ -115,6 +115,24 @@ impl Host {
     fn complete(&self, _: &mut Shell, _: &[Vec<u8>], _: usize) -> Result<Completion, Flow> {
         match *self {}
     }
+
+    fn has_widget(&self, _: &[u8]) -> bool {
+        match *self {}
+    }
+
+    fn widget_names(&self) -> Vec<Vec<u8>> {
+        match *self {}
+    }
+
+    fn run_widget(
+        &self,
+        _: &mut Shell,
+        _: &[u8],
+        _: &str,
+        _: usize,
+    ) -> Result<Option<crate::interactive::keys::Edit>, Flow> {
+        match *self {}
+    }
 }
 
 /// The events that extensions can hook.
@@ -282,6 +300,29 @@ pub fn complete(sh: &mut Shell, words: &[Vec<u8>], index: usize) -> Result<Compl
     match sh.plugins.clone() {
         None => Ok(Completion::Default),
         Some(host) => host.complete(sh, words, index),
+    }
+}
+
+/// Whether an extension registered a custom line-editor widget named `name`.
+pub fn has_widget(sh: &Shell, name: &[u8]) -> bool {
+    sh.plugins.as_ref().is_some_and(|host| host.has_widget(name))
+}
+
+/// The names of the custom line-editor widgets that extensions registered.
+pub fn widget_names(sh: &Shell) -> Vec<Vec<u8>> {
+    sh.plugins.as_ref().map_or_else(Vec::new, |host| host.widget_names())
+}
+
+/// Runs the custom line-editor widget `name` on `(line, pos)`.
+pub fn run_widget(
+    sh: &mut Shell,
+    name: &[u8],
+    line: &str,
+    pos: usize,
+) -> Result<Option<crate::interactive::keys::Edit>, Flow> {
+    match sh.plugins.clone() {
+        None => Ok(None),
+        Some(host) => host.run_widget(sh, name, line, pos),
     }
 }
 

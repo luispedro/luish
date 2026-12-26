@@ -2421,6 +2421,61 @@ fn line_editor_keys() {
     assert_eq!(sh.exit_status(), 0);
 }
 
+#[cfg(feature = "plugins")]
+#[test]
+fn custom_widgets() {
+    let mut sh = Pty::spawn_term("widgets", "vt100");
+    sh.expect("$ ");
+    let run = |sh: &mut Pty, keys: &str, want: &str| {
+        sh.send(keys);
+        sh.expect(want);
+        sh.expect("\x1b[?2004h");
+    };
+    let plugin_dir = sh.dir.join(".config/luish/plugins/wtest");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(
+        plugin_dir.join("extension.rhai"),
+        r#"
+sh::widget("wrap-echo", |s| {
+    if s.buffer.starts_with("echo ") {
+        s.buffer.sub_string(5)
+    } else {
+        "echo " + s.buffer
+    }
+});
+sh::widget("insert-tag", |s| #{insert: "TAG"});
+sh::widget("put-cursor", |s| #{buffer: "echo ab", cursor: 6});
+sh::widget("noop-widget", || ());
+sh::widget("fail-widget", || { throw "boom"; });
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_dir.join("plugin.toml"),
+        "[bindkey]\n\"Ctrl-X Ctrl-E\" = \"wrap-echo\"\n\"Ctrl-X Ctrl-I\" = \"insert-tag\"\n",
+    )
+    .unwrap();
+    run(&mut sh, "plugin load wtest\n", "\n");
+    run(&mut sh, "bindkey '^X^P' put-cursor\n", "\n");
+    run(&mut sh, "bindkey '^X^N' noop-widget\n", "\n");
+    run(&mut sh, "bindkey '^X^F' fail-widget\n", "\n");
+    // String return replaces buffer and places cursor at end.
+    run(&mut sh, "hello\x18\x05 world\n", "\nhello world\n");
+    // Insert at cursor (move left 2 chars before inserting).
+    run(&mut sh, "echo aXX\x1b[D\x1b[D\x18\x09\n", "\naTAGXX\n");
+    // Map with buffer + cursor positions cursor cleanly before typing.
+    run(&mut sh, "ignored\x18\x10Z\n", "\naZb\n");
+    // Returning () leaves buffer unchanged.
+    run(&mut sh, "echo stay\x18\x0e\n", "\nstay\n");
+    // A failing widget reports its error and leaves the line editable.
+    run(&mut sh, "echo ok\x18\x06\n", "\nok\n");
+    // Unloading the plugin makes the bound key a safe no-op.
+    run(&mut sh, "plugin unload wtest\n", "\n");
+    run(&mut sh, "echo after\x18\x05\n", "\nafter\n");
+    sh.send("exit 0\n");
+    assert_eq!(sh.exit_status(), 0);
+}
+
 #[test]
 fn autosuggestions() {
     let mut sh = Pty::spawn_term("suggest", "vt100");

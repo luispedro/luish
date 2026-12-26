@@ -51,6 +51,8 @@ pub struct Names {
     pub completers: Vec<Vec<u8>>,
     /// The extensions' built-ins.
     pub builtins: Vec<Vec<u8>>,
+    /// The extensions' line-editor widgets.
+    pub widgets: Vec<Vec<u8>>,
     /// The jobs' numbers and commands, from the current job on.
     pub jobs: Vec<(usize, Vec<u8>)>,
     /// The loaded plugins.
@@ -99,6 +101,10 @@ pub type Expand = fn(&[u8]) -> Option<Vec<Vec<u8>>>;
 /// there is no such variable.
 pub type Subscripts = fn(&[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>>;
 
+/// Runs a custom line-editor widget registered by an extension, given its
+/// name, the current line buffer, and the cursor byte offset.
+pub type RunWidget = fn(&str, &str, usize) -> Option<super::keys::Edit>;
+
 /// In the SSH mode's client, what Tab does, as the server works it out from
 /// the line before and after the cursor (see [`ShellHelper::tab`]).
 pub type RemoteTab = fn(&[u8], &[u8]) -> Tab;
@@ -118,6 +124,7 @@ pub struct ShellHelper {
     pub ask: Option<Ask>,
     pub expand: Option<Expand>,
     pub subscripts: Option<Subscripts>,
+    pub run_widget: Option<RunWidget>,
     /// Set in the SSH mode's client, which asks the server instead.
     pub remote_tab: Option<RemoteTab>,
     pub lookup: Option<super::highlight::Lookup>,
@@ -1471,6 +1478,7 @@ impl ShellHelper {
                         }
                         if ops == 1 && !remove {
                             out.extend(super::keys::widget_names().map(|w| Candidate::word(w.as_bytes())));
+                            out.extend(self.names.widgets.iter().map(|w| Candidate::word(w)));
                         }
                         0
                     }
@@ -1703,19 +1711,36 @@ impl Completer for ShellHelper {
             display: String::new(),
             replacement: replacement.to_owned(),
         };
-        if let Ok(mut keys) = self.keys.lock()
-            && let Some(p) = keys.pending.take()
-        {
+        let pending = self.keys.lock().ok().and_then(|mut k| k.pending.take());
+        if let Some(p) = pending {
             return Ok(match p {
                 Pending::InsertLastWord => {
-                    let word = keys.insert_last_word(line, pos, ctx.history(), ctx.history_index());
+                    let word = self
+                        .keys
+                        .lock()
+                        .ok()
+                        .and_then(|mut k| k.insert_last_word(line, pos, ctx.history(), ctx.history_index()));
                     word.map_or((pos, Vec::new()), |(start, w)| (start, vec![pair(&w)]))
                 }
                 // Made by `update`.
                 Pending::Edit(e) => {
-                    keys.edit = Some(e);
+                    if let Ok(mut keys) = self.keys.lock() {
+                        keys.edit = Some(e);
+                    }
                     (pos, vec![pair("")])
                 }
+                Pending::Widget(name) => match self.run_widget.and_then(|f| f(&name, line, pos)) {
+                    Some(e) => {
+                        if let Ok(mut m) = self.menu.lock() {
+                            m.close();
+                        }
+                        if let Ok(mut keys) = self.keys.lock() {
+                            keys.edit = Some(e);
+                        }
+                        (pos, vec![pair("")])
+                    }
+                    None => (pos, Vec::new()),
+                },
             });
         }
         let Ok(mut menu) = self.menu.lock() else {
@@ -1749,7 +1774,7 @@ impl Completer for ShellHelper {
     /// Puts the candidate in the line, or makes the edit a key asked for.
     fn update(&self, line: &mut LineBuffer, start: usize, elected: &str, cl: &mut Changeset) {
         if let Some(e) = self.keys.lock().ok().and_then(|mut k| k.edit.take()) {
-            line.replace(e.range, "", cl);
+            line.replace(e.range, &e.text, cl);
             line.set_pos(e.pos);
             return;
         }
@@ -2047,6 +2072,7 @@ mod tests {
             names: Names {
                 functions: vec![b"myfunc".to_vec()],
                 builtins: vec![b"myext".to_vec()],
+                widgets: Vec::new(),
                 repeat: true,
                 fd_vars: true,
                 aliases: {

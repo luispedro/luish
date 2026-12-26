@@ -1,0 +1,20 @@
+--- register, bind, list, complete
+"^X^S" toggle-sudo
+bindkey "^X^D" insert_date:utc
+toggle-sudo
+insert_date:utc
+--- savestate restores plugin before binding
+__luish_internal bindkey '^X^D' insert_date:utc
+__luish_internal bindkey '^X^S' toggle-sudo
+"^X^S" toggle-sudo
+"^X^D" insert_date:utc
+--- validation errors
+bad1 (-c): Runtime error: widget: : bad widget name
+bad2 (-c): Runtime error: widget: -lead: bad widget name
+bad3 (-c): Runtime error: widget: has space: bad widget name
+bad4 (-c): Runtime error: widget: undo: is a built-in widget
+-c: plugin run can't register functions (use plugin load -c)
+--- unload removes widget from bindkey and completion
+__luish_internal bindkey: no such widget `toggle-sudo'
+--- plugin.toml [bindkey] binds widget registered by extension.rhai
+"^X^G" pw-greet

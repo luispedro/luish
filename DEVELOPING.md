@@ -1467,6 +1467,14 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   strings; returning `()` falls through to later hooks and the default message, while returning a bool or integer
   handles the command and sets its exit status. Guarded against re-entrancy via `HookKind::CommandNotFound`, and
   disabled in `sh::capture` children (`sh.plugins = None`). Test: `tests/plugins/command_not_found.sh`.
+- **Custom line-editor widgets** (`sh::widget`, `interactive/keys.rs`, `interactive/complete.rs`, `plugins/rhai.rs`):
+  `Keymap` and `keys::State` store widget names as `Cow<'static, str>`, accepting both built-in widgets and names
+  registered in `Host::widgets` (`bind_widget`, `Names::widgets` for `bindkey` completion). Pressing a key bound to a
+  custom widget queues `Pending::Widget(name)` and returns `Cmd::Complete`; `ShellHelper::complete` drops the `keys`
+  lock and calls `ShellHelper::run_widget` (`interactive::run_widget` → `plugins::run_widget` under `HOOK_BUDGET`,
+  preserving `$?` and converting character indices to/from UTF-8 byte offsets), then `ShellHelper::update` applies the
+  resulting `Edit { range, text, pos }` via `LineBuffer::replace` and `set_pos` with rustyline undo support. Tests:
+  `tests/plugins/widget.sh`, `custom_widgets` in `tests/interactive.rs`, and `widget_edit_shapes_and_utf8` in `rhai.rs`.
 - **`sh::capture`** takes the program and its arguments as an array, so that no word from the command line is parsed
   as shell code (`capture_argv_opts`): the child is forked as for `$(...)`, then `exec_argv` / `exec_named` runs the
   program, so a function or built-in of that name is never called, a script without `#!` runs with luish, and "not

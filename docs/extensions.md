@@ -439,6 +439,43 @@ sh::builtin("urlencode", |argv| {
 Loops, arithmetic and string processing run two to three times as fast in rhai as in
 shell code (see [Performance](performance.md#commands-in-rhai)).
 
+## Custom line-editor widgets: `sh::widget`
+
+`sh::widget(name, fn)` registers a custom line-editor widget that can be bound
+to a key sequence with `bindkey` or in a `[bindkey]` table of `config.toml` or
+`plugin.toml` (where `extension.rhai` runs before `plugin.toml` and `rc.lsh`,
+so a plugin can register and bind its widgets together):
+
+```rhai
+// ~/.config/luish/plugins/sudo/extension.rhai
+sh::widget("toggle-sudo", |state| {
+    if state.buffer.starts_with("sudo ") {
+        #{buffer: state.buffer.sub_string(5), cursor: state.cursor - 5}
+    } else {
+        #{buffer: "sudo " + state.buffer, cursor: state.cursor + 5}
+    }
+});
+```
+
+- **Name**: non-empty, made of ASCII letters, digits, `-`, `_`, `.` or `:` (not
+  starting with `-`), and not the name of a built-in widget. Custom widgets are
+  offered by `bindkey` completion, replaced if registered again, and removed
+  when their plugin is unloaded.
+- **Argument**: if `fn` takes a parameter, it receives `#{buffer, cursor}`,
+  where `buffer` is the current line and `cursor` is the cursor position as a
+  character index (matching Rhai's `sub_string` and `len`). A zero-argument
+  function is called with no arguments.
+- **Return value**:
+  - `()` leaves the line unchanged.
+  - A string replaces the whole buffer and places the cursor at the end.
+  - A map may set `buffer` (a string replacing the whole line) or `insert` (a
+    string inserted at the cursor; cannot be combined with `buffer`), and
+    optionally `cursor` (an integer character index, clamped to the resulting
+    buffer; defaults to the end of `buffer`, after `insert`, or unchanged).
+- **Environment**: `$?` is preserved, errors are printed below the command line
+  leaving the buffer intact, and widgets run under the 2-second interactive
+  budget (without taking over the terminal).
+
 ## Splitting an extension into modules: `import`
 
 An extension can use Rhai modules, other `.rhai` files of the plugin: `import
@@ -473,6 +510,7 @@ Extensions reach the shell through the `sh` module:
 | `sh::hook(kind, fn)` | Register a hook: `"chpwd"`, `"precmd"`, `"preexec"`, `"exit"`, `"post-rc"`, `"prompt-vars"`, `"prompt-rewrite"` or `"command-not-found"` |
 | `sh::completer(command, fn)` | Register a completer for a command's arguments (`-default-` for the others) |
 | `sh::builtin(name, fn)` | Register a command, called with its words (the name first); see [Commands written in Rhai](#commands-written-in-rhai-shbuiltin) |
+| `sh::widget(name, fn)` | Register a custom line-editor widget bindable via `bindkey` / `[bindkey]`; see [Custom line-editor widgets](#custom-line-editor-widgets-shwidget) |
 | `sh::read_line()` | A line of standard input without its newline, or `()` at the end |
 | `sh::getvar(name)` | The variable's value (`$name`: an array's first element), or `()` if it is unset |
 | `sh::env_or(name, fallback)` | The variable's value if it is set and non-empty, or `fallback` otherwise (as `${name:-fallback}`) |
