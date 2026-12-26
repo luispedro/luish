@@ -29,6 +29,8 @@ pub use complete::{Candidate, DEFAULT_COMPLETER, Suffix};
 use complete::{Names, ShellHelper};
 use highlight::VarKind;
 use history::{Save, ShellHistory};
+#[cfg(feature = "plugins")]
+pub use menu::Kind as CandidateKind;
 
 use crate::input::Line;
 use crate::jobs::JobTable;

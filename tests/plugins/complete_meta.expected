@@ -1,0 +1,5 @@
+README.md 
+bin/tool 	runner
+src/	source dir
+ok: 0
+bad: 1

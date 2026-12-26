@@ -267,9 +267,12 @@ of the command) come after it in the array.
 
 A completer should return an array of candidates or `()`.
 
-A candidate is a string, or a map with a `value` and optionally a `desc`, shown
-next to it in the completion menu, a `suffix`, added after the value when
-it is the only match (a space by default; `""` for none), and a `group`.
+A candidate is a string, or a map with a `value` and optionally a `display`
+(what the menu shows in place of `value`), a `desc` (shown next to it in the
+completion menu), a `suffix` (added after the value when it is the only match;
+a space by default, `""` for none), a `group`, and a `kind` (`"plain"`,
+`"dir"`, or `"executable"`, for `menu.directory` and `menu.executable`
+colouring in the menu).
 
 Candidates with the same `group` are listed together in the menu, under the
 group's name as their heading, when the matches are of more than one group.

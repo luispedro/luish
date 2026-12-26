@@ -1067,7 +1067,8 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   - **Height**: `menu::height`, half the screen (at least 8 rows) or what is below the line.
   - **Colours**: `Style` has the SGR parameters of `menu.selected`, `menu.description`, `menu.prefix` (the common
     prefix of the names listed, computed at each draw), `menu.group`, `menu.directory` and `menu.executable`
-    (`Item::kind`, set from the `stat` that `files_in` already makes; plugins' candidates have no kind). With
+    (`Item::kind`, set from the `stat` that `files_in` already makes, or from a plugin candidate's `kind`: `"plain"`,
+    `"dir"`, or `"executable"`; plugins may also set `display` for what the menu shows. Test: `tests/plugins/complete_meta.sh`). With
     `$NO_COLOR` only the selection is styled.
   - **Ctrl-C**: rustyline leaves the hint on the screen when the line is interrupted, with the cursor at the start
     of the row after it. `ShellHelper::menu_rows` holds the rows of the menu as last drawn (set by `hint`, zeroed

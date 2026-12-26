@@ -21,7 +21,7 @@ use super::capture_cache::{self, CaptureCache};
 use super::value_cache::{self, ValueCache};
 use super::{HookArg, HookKind, Loading, OptValue, PluginOptions};
 use crate::expand::{pattern::Pattern, split::XChar};
-use crate::interactive::{Candidate, Completion, DEFAULT_COMPLETER, Suffix};
+use crate::interactive::{Candidate, CandidateKind, Completion, DEFAULT_COMPLETER, Suffix};
 use crate::prompt::Prompt;
 use crate::shell::{ExecResult, Flow, Shell};
 use crate::vars::{Assoc, Value};
@@ -871,9 +871,10 @@ fn answer(r: Dynamic, word: &[u8]) -> RhaiResult<Answer> {
 
 /// Converts what a completer returned for the word `word`: `()` for the
 /// default completion, or an array of strings and of maps with a `value`
-/// and an optional `desc`, `suffix` and `group`, or a map with such an array
-/// (`candidates`) and the start of the word they leave alone (`prefix`).
-/// Gives the candidates and the length of the prefix.
+/// and an optional `display`, `desc`, `suffix`, `group` and `kind`, or a
+/// map with such an array (`candidates`) and the start of the word they
+/// leave alone (`prefix`). Gives the candidates and the length of the
+/// prefix.
 fn candidates(r: Dynamic, word: &[u8]) -> RhaiResult<Option<(usize, Vec<Candidate>)>> {
     if r.is_unit() {
         return Ok(None);
@@ -914,6 +915,9 @@ fn candidates(r: Dynamic, word: &[u8]) -> RhaiResult<Option<(usize, Vec<Candidat
             return error("a candidate has no value");
         };
         let mut c = Candidate::word(&string(value, "value")?);
+        if let Some(d) = m.get("display") {
+            c.display = Some(string(d, "display")?);
+        }
         if let Some(d) = m.get("desc") {
             c.desc = Some(string(d, "desc")?);
         }
@@ -923,6 +927,20 @@ fn candidates(r: Dynamic, word: &[u8]) -> RhaiResult<Option<(usize, Vec<Candidat
         }
         if let Some(g) = m.get("group") {
             c.group = string(g, "group")?;
+        }
+        if let Some(k) = m.get("kind") {
+            let k = string(k, "kind")?;
+            c.kind = match k.as_slice() {
+                b"plain" | b"" => CandidateKind::Plain,
+                b"dir" => CandidateKind::Dir,
+                b"executable" => CandidateKind::Exec,
+                _ => {
+                    return error(format!(
+                        r#"a candidate's kind must be "plain", "dir" or "executable", not "{}""#,
+                        to_str(&k)
+                    ));
+                }
+            };
         }
         out.push(c);
     }
@@ -2030,6 +2048,7 @@ fn files(word: &[u8]) -> Completion {
             let mut c = Candidate::word(n);
             if n.ends_with(b"/") {
                 c.suffix = Suffix::None;
+                c.kind = CandidateKind::Dir;
             }
             c
         })
@@ -2169,6 +2188,44 @@ mod tests {
         m.insert("candidates".into(), vec![Dynamic::from("ab")].into());
         let (n, c) = candidates(m.into(), b"ab").unwrap().unwrap();
         assert_eq!((n, c.len()), (1, 1));
+    }
+
+    #[test]
+    fn candidate_display_and_kind() {
+        let mk = |pairs: &[(&str, Dynamic)]| -> Dynamic {
+            let mut m = rhai::Map::new();
+            for (k, v) in pairs {
+                m.insert((*k).into(), v.clone());
+            }
+            m.into()
+        };
+        let list: Dynamic = vec![
+            mk(&[
+                ("value", "dir/".into()),
+                ("display", "dir/".into()),
+                ("kind", "dir".into()),
+            ]),
+            mk(&[
+                ("value", "bin/app".into()),
+                ("display", "app".into()),
+                ("kind", "executable".into()),
+            ]),
+            mk(&[("value", "note".into()), ("kind", "plain".into())]),
+        ]
+        .into();
+        let (_, cands) = candidates(list, b"").unwrap().unwrap();
+        assert_eq!(cands.len(), 3);
+        assert_eq!(cands[0].display.as_deref(), Some(&b"dir/"[..]));
+        assert_eq!(cands[0].kind, CandidateKind::Dir);
+        assert_eq!(cands[1].display.as_deref(), Some(&b"app"[..]));
+        assert_eq!(cands[1].kind, CandidateKind::Exec);
+        assert_eq!(cands[2].display, None);
+        assert_eq!(cands[2].kind, CandidateKind::Plain);
+
+        let bad_kind: Dynamic = vec![mk(&[("value", "x".into()), ("kind", "bogus".into())])].into();
+        assert!(candidates(bad_kind, b"").is_err());
+        let bad_disp: Dynamic = vec![mk(&[("value", "x".into()), ("display", 1_i64.into())])].into();
+        assert!(candidates(bad_disp, b"").is_err());
     }
 
     #[test]

@@ -1,0 +1,2 @@
+complete_meta.sh: 18: ./meta.rhai: Runtime error: a candidate's kind must be "plain", "dir" or "executable", not "unknown"
+    __luish_internal complete 'meta bad'

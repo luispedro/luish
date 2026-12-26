@@ -1,4 +1,5 @@
 Unreleased
+    * Plugins: support `display` and `kind` (`"plain"`, `"dir"`, `"executable"`) on completion candidates
     * Plugins: add `sh::isatty`, `sh::term_size`, and the `style` module (`style::sgr`, `style::paint`, `style::scheme`) for Rhai extensions
     * Plugins: add fallible `toml::parse` and `toml::read_file` for Rhai extensions
     * std.completion: add `@std/completion/help`, kind combinators (`with_suffix`, `compressed`, `with_words`, `sep_list`/`comma_list`, `xdg_*`, `is_name`), `help_subcommand`, inherited `args`, layered `values` lookup, `ctx` for custom kinds, and `lib::check_spec`
