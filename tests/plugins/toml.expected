@@ -1,0 +1,7 @@
+doc: 7 2.5 true 2 cargo test info
+empty: true true
+invalid: ok
+file: luish false true 2 luish helper
+bad files: true true true true
+nul: string contains a NUL byte
+load: 0

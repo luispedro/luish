@@ -23,6 +23,8 @@ mod package;
 #[cfg(feature = "plugins")]
 mod rhai;
 #[cfg(feature = "plugins")]
+mod toml;
+#[cfg(feature = "plugins")]
 mod ui;
 #[cfg(feature = "plugins")]
 mod value_cache;

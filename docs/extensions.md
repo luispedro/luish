@@ -69,7 +69,7 @@ $ plugin run ./count.rhai a b; echo $?
 0
 ```
 
-The code has the [`sh`](#the-sh-module), [`fs`](#the-fs-module), [`json`](#the-json-module) and [`vcs`](#the-vcs-module) modules, as an extension
+The code has the [`sh`](#the-sh-module), [`fs`](#the-fs-module), [`json`](#the-json-module), [`toml`](#the-toml-module) and [`vcs`](#the-vcs-module) modules, as an extension
 does, and `argv`: the file (or `-c`) and the arguments. Its last value (or `return`'s) is the exit status if it is an
 integer or a boolean, as for [a command](#commands-written-in-rhai-shbuiltin). As it isn't part of a plugin, it can't
 register hooks, completers or commands (use `plugin load -c` for that), and `sh::plugin_dir()` and
@@ -532,6 +532,21 @@ and never throws on malformed input: any parse error gives `()`.
 
 ```rhai
 let cfg = json::read_file(`${home}/.config/app/settings.json`) ?? #{};
+```
+
+## The `toml` module
+
+The `toml` module parses TOML documents into Rhai maps (with nested tables, arrays of tables, inline tables, arrays,
+strings, integers, floats and booleans). It never throws on malformed input: any parse error (or unsupported TOML
+datetime value) gives `()`.
+
+| Function | Description |
+|---|---|
+| `toml::parse(text)` | Parse `text` as a TOML document, or return `()` on any parse error |
+| `toml::read_file(path)` | Read and parse the TOML file `path`, or return `()` if it is missing, unreadable, not valid UTF-8 or not valid TOML |
+
+```rhai
+let cargo = toml::read_file("Cargo.toml") ?? #{};
 ```
 
 ## The `vcs` module

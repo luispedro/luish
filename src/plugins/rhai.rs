@@ -1227,6 +1227,7 @@ fn new_engine() -> Engine {
     engine.register_static_module("sh", sh_module().into());
     engine.register_static_module("fs", super::fs::module().into());
     engine.register_static_module("json", super::json::module().into());
+    engine.register_static_module("toml", super::toml::module().into());
     engine.register_static_module("vcs", super::vcs::module().into());
     engine.register_fn("last_index_of", |s: &str, pat: &str| -> i64 {
         s.rfind(pat).map_or(-1, |i| s[..i].chars().count() as i64)
