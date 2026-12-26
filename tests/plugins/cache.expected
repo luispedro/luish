@@ -31,8 +31,13 @@ not kept
 -- loading a plugin again drops its values
 plain 14
 b 3
+-- shared library plugin cache is shared across callers and isolated from caller keys
+lib:same:15 | caller1
+lib:same:15 | true
+lib:same:15 | true
+lib:same:16 | true
 -- errors
 cache_put: the time to keep the value is negative: -1
 cache_put: the array of files must hold strings
 cache_get: the array of files must hold strings
-runs: 14
+runs: 16

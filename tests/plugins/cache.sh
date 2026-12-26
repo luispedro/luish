@@ -89,6 +89,37 @@ a mutate; a mutate
 echo '-- loading a plugin again drops its values'
 __luish_internal plugin load ./a.rhai
 a plain; b
+echo '-- shared library plugin cache is shared across callers and isolated from caller keys'
+mkdir -p sharedlib
+cat > sharedlib/plugin.toml <<'T'
+library = true
+T
+cat > sharedlib/mod.rhai <<'P'
+fn fetch(k) {
+    sh::cache_get(k) ?? sh::cache_put(k, 300, { sh::run("runs=$((runs + 1))"); `lib:${k}:${sh::getvar("runs")}` })
+}
+P
+cat > c1.rhai <<'P'
+import "@x/sharedlib/mod" as m;
+sh::builtin("c1", |args| {
+    sh::cache_put("same", 300, "caller1");
+    print(`${m::fetch("same")} | ${sh::cache_get("same")}`);
+    0
+});
+P
+cat > c2.rhai <<'P'
+import "@x/sharedlib/mod" as m;
+sh::builtin("c2", |args| {
+    print(`${m::fetch("same")} | ${sh::cache_get("same") == ()}`);
+    0
+});
+P
+__luish_internal plugin load ./sharedlib ./c1.rhai ./c2.rhai
+c1; c2
+__luish_internal plugin unload c1
+c2
+__luish_internal plugin load ./sharedlib
+c2
 echo '-- errors'
 __luish_internal plugin run -c '
 for bad in [|| sh::cache_put("k", -1, 1), || sh::cache_put("k", 1, [1], 1), || sh::cache_get("k", [1])] {

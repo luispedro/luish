@@ -1486,8 +1486,9 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   only costs a run. std's `lib::help_of` (`-h` scraping) keeps its output 300 s. Tests: the unit tests in
   `capture_cache.rs`, `tests/plugins/capture_cached.sh`, `capture_cached_invalidation` in `tests/interactive.rs`.
 - **`sh::cache_get` and `sh::cache_put`** keep a value that extension code computed (`plugins/value_cache.rs`, on
-  the `Host`, empty until used), by plugin (`CURRENT`, so a module function caches for the plugin that calls it) and
-  key. They are a pair rather than one function taking a closure (`sh::cached(key, ttl, f)`, as it first was) because
+  the `Host`, empty until used), scoped by calling file/module (`NativeCallContext::call_source`) and owned by the
+  plugin whose file or directory owns that source (falling back to `CURRENT`), so shared library modules such as
+  `@std/completion/lib` share one cache across all callers without colliding with a caller's own keys. They are a pair rather than one function taking a closure (`sh::cached(key, ttl, f)`, as it first was) because
   Rhai (1.26) runs a closure made in a module in the caller's namespace: a captured variable with the name of one of
   the caller's functions became that function (std's `help_spec(text)`, called from a luish-extra module with `fn
   text`, got an `Fn`). A hit needs the entry younger than `ttl` (not clamped: the files are what usually invalidate

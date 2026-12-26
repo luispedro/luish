@@ -757,26 +757,60 @@ fn cache_files(what: &str, files: rhai::Array) -> RhaiResult<Vec<Vec<u8>>> {
     Ok(paths)
 }
 
+/// The plugin that owns a `sh::cache_get` / `sh::cache_put` entry and the
+/// source-scoped cache key: keyed by the calling file/module so a shared
+/// library module (such as `@std/completion/lib`) shares one cache across all
+/// callers without colliding with a caller's own keys, and is dropped when
+/// its owning plugin is unloaded or reloaded.
+fn cache_scope(host: &Host, source: Option<&str>, key: &str) -> (u32, String) {
+    let Some(src) = source else {
+        return (CURRENT.get(), key.to_string());
+    };
+    let src_bytes = to_bytes(src);
+    let plugins = host.plugins.borrow();
+    // 1. Exact file match (single-file plugin).
+    let owner = plugins
+        .iter()
+        .find(|p| !p.abs.is_empty() && p.abs == src_bytes)
+        .map(|p| p.id)
+        // 2. Longest matching directory plugin (`p.abs == p.dir`).
+        .or_else(|| {
+            plugins
+                .iter()
+                .filter(|p| {
+                    !p.dir.is_empty()
+                        && p.abs == p.dir
+                        && (src_bytes == p.dir
+                            || (p.dir == b"/" && src_bytes.starts_with(b"/"))
+                            || (src_bytes.starts_with(&p.dir) && src_bytes.get(p.dir.len()) == Some(&b'/')))
+                })
+                .max_by_key(|p| p.dir.len())
+                .map(|p| p.id)
+        })
+        .unwrap_or_else(|| CURRENT.get());
+    (owner, format!("{src}\0{key}"))
+}
+
 /// `sh::cache_get(key, files)`: a copy of what `sh::cache_put` kept for
-/// `key` (in the running plugin), if it is fresh and the files `files` are
-/// as they were, or else `()` (`value_cache.rs`). A miss notes the files as
-/// they are now, for the `cache_put` that follows.
-fn cache_get(key: &str, files: rhai::Array) -> RhaiResult<Dynamic> {
+/// `key` (in the calling module/file), if it is fresh and the files `files`
+/// are as they were, or else `()` (`value_cache.rs`). A miss notes the files
+/// as they are now, for the `cache_put` that follows.
+fn cache_get(source: Option<&str>, key: &str, files: rhai::Array) -> RhaiResult<Dynamic> {
     let paths = cache_files("cache_get", files)?;
     let host = with_shell(|sh| host(sh))?;
+    let (plugin, scoped) = cache_scope(&host, source, key);
     let mut values = host.values.borrow_mut();
-    let plugin = CURRENT.get();
-    if let Some(v) = values.get(plugin, key, &paths, Instant::now(), value_cache::stamp) {
+    if let Some(v) = values.get(plugin, &scoped, &paths, Instant::now(), value_cache::stamp) {
         return Ok(v);
     }
-    values.missed(plugin, key, paths, value_cache::stamp);
+    values.missed(plugin, &scoped, paths, value_cache::stamp);
     Ok(Dynamic::UNIT)
 }
 
 /// `sh::cache_put(key, ttl, files, value)`: keeps `value` for `key` (in
-/// the running plugin) for `ttl` seconds, with the files as the last
+/// the calling module/file) for `ttl` seconds, with the files as the last
 /// `cache_get` of `key` found them (or as they are now), and returns it.
-fn cache_put(key: &str, ttl: i64, files: rhai::Array, value: Dynamic) -> RhaiResult<Dynamic> {
+fn cache_put(source: Option<&str>, key: &str, ttl: i64, files: rhai::Array, value: Dynamic) -> RhaiResult<Dynamic> {
     if ttl < 0 {
         return error(format!("cache_put: the time to keep the value is negative: {ttl}"));
     }
@@ -785,10 +819,10 @@ fn cache_put(key: &str, ttl: i64, files: rhai::Array, value: Dynamic) -> RhaiRes
         return Ok(value);
     }
     let host = with_shell(|sh| host(sh))?;
+    let (plugin, scoped) = cache_scope(&host, source, key);
     let mut values = host.values.borrow_mut();
-    let plugin = CURRENT.get();
-    let files = values.stamps(plugin, key, paths, value_cache::stamp);
-    values.insert(plugin, key.into(), ttl as u64, files, value.clone(), Instant::now());
+    let files = values.stamps(plugin, &scoped, paths, value_cache::stamp);
+    values.insert(plugin, scoped, ttl as u64, files, value.clone(), Instant::now());
     Ok(value)
 }
 
@@ -1088,12 +1122,25 @@ fn sh_module() -> Module {
         let opts = parse_capture_opts("capture_cached", opts)?;
         capture_cached(ttl, argv, opts)
     });
-    m.set_native_fn("cache_get", |key: &str| cache_get(key, rhai::Array::new()));
-    m.set_native_fn("cache_get", cache_get);
-    m.set_native_fn("cache_put", |key: &str, ttl: i64, value: Dynamic| {
-        cache_put(key, ttl, rhai::Array::new(), value)
+    m.set_native_fn("cache_get", |ctx: rhai::NativeCallContext, key: &str| {
+        cache_get(ctx.call_source(), key, rhai::Array::new())
     });
-    m.set_native_fn("cache_put", cache_put);
+    m.set_native_fn(
+        "cache_get",
+        |ctx: rhai::NativeCallContext, key: &str, files: rhai::Array| cache_get(ctx.call_source(), key, files),
+    );
+    m.set_native_fn(
+        "cache_put",
+        |ctx: rhai::NativeCallContext, key: &str, ttl: i64, value: Dynamic| {
+            cache_put(ctx.call_source(), key, ttl, rhai::Array::new(), value)
+        },
+    );
+    m.set_native_fn(
+        "cache_put",
+        |ctx: rhai::NativeCallContext, key: &str, ttl: i64, files: rhai::Array, value: Dynamic| {
+            cache_put(ctx.call_source(), key, ttl, files, value)
+        },
+    );
     m.set_native_fn("which", |name: &str| {
         let name = to_shell(name)?;
         with_shell(|sh| Ok(sh.which(&name).map_or(Dynamic::UNIT, |p| to_str(&p).into())))
