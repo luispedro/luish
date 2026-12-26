@@ -63,3 +63,11 @@ echo 'import "sub/m" as m;' > r/extension.rhai
 echo 'import "nosuch" as n;' > r/sub/m.rhai
 __luish_internal plugin load ./r
 echo "status $?"
+echo "--- loading another plugin preserves cached modules; reloading evicts its own"
+mkdir -p other
+echo 'sh::builtin("noop", |argv| {});' > other/extension.rhai
+__luish_internal plugin load ./other
+__luish_internal complete 'fromsub '
+printf '%s\n' 'print("p/sub/b v2");' 'fn who() { "p/sub/b-v2" }' > p/sub/b.rhai
+__luish_internal plugin load ./p
+__luish_internal complete 'fromsub '

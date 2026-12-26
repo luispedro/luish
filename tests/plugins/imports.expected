@@ -10,3 +10,11 @@ p/sub/b
 abs
 --- a missing module in a subdirectory
 status 1
+--- loading another plugin preserves cached modules; reloading evicts its own
+p/sub/b 
+p/sub/b v2
+top: p/b, p/sub/a, p/sub/b-v2
+in a function of a: p/sub/c
+deeper: p/sub/deeper/d, then p/sub/b-v2
+a closure of a: p/sub/c
+p/sub/b-v2 

@@ -103,9 +103,8 @@ pub struct Host {
     /// The hook kinds whose hooks are running, so that a hook doesn't
     /// trigger itself (a `chpwd` hook that runs `cd`).
     running: RefCell<Vec<HookKind>>,
-    /// The modules that extensions imported, by absolute path. Emptied when
-    /// a plugin is loaded, so that loading one again reads its modules
-    /// again.
+    /// The modules that extensions imported, by absolute path. Modules under a
+    /// plugin's directory are evicted when that plugin is unloaded or reloaded.
     modules: RefCell<HashMap<Vec<u8>, Shared<Module>>>,
     /// What `sh::capture_cached` ran.
     captures: RefCell<CaptureCache>,
@@ -1633,7 +1632,6 @@ impl Host {
             return Ok(0);
         };
         self.unload(&plugin.name);
-        self.modules.borrow_mut().clear();
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         plugin.id = id;
@@ -1742,11 +1740,19 @@ impl Host {
     }
 
     fn remove(&self, id: u32) {
+        let dir = self.plugins.borrow().iter().find(|p| p.id == id).map(|p| p.dir.clone());
         self.plugins.borrow_mut().retain(|p| p.id != id);
         self.hooks.borrow_mut().retain(|h| h.1.plugin != id);
         self.completers.borrow_mut().retain(|c| c.1.plugin != id);
         self.builtins.borrow_mut().retain(|b| b.1.plugin != id);
         self.values.borrow_mut().remove_plugin(id);
+        if let Some(dir) = dir.filter(|d| !d.is_empty()) {
+            self.modules.borrow_mut().retain(|path, _| {
+                !(path == &dir
+                    || (dir == b"/" && path.starts_with(b"/"))
+                    || (path.starts_with(&dir) && path.get(dir.len()) == Some(&b'/')))
+            });
+        }
     }
 
     /// Unloads a plugin by name. Returns false if it isn't loaded.

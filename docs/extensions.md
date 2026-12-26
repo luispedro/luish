@@ -440,7 +440,7 @@ whose name has no source (one of the plugin directory, or loaded by path), by `P
 are relative to its files, as above. Within your own source, prefer relative imports (`import "../lib/util"`): the
 user names the source.
 
-luish keeps each module once it is compiled, until a plugin is loaded again. An `import` inside a function (a
+luish keeps each module once it is compiled, evicting a plugin's modules when that plugin is unloaded or loaded again. An `import` inside a function (a
 completer, for instance) reads the module only when the function first runs, so a large plugin loads quickly.
 
 ## The `sh` module
