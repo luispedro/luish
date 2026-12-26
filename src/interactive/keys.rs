@@ -264,14 +264,17 @@ impl Keymap {
         )
     }
 
-    /// The keymap that `to_wire` gave. Sequences or widgets that this luish
-    /// doesn't know are left out.
+    /// The keymap that `to_wire` gave. Sequences that this luish doesn't
+    /// know are left out; custom widget names are preserved as owned strings.
     pub fn from_wire(version: u64, changes: Vec<(String, Option<String>)>) -> Keymap {
         let changes = (changes.into_iter())
             .filter_map(|(seq, w)| {
                 let keys = decode(&parse(seq.as_bytes()).ok()?)?;
                 let w = match w {
-                    Some(w) => Some(Cow::Borrowed(widget(w.as_bytes())?.0)),
+                    Some(w) => match widget(w.as_bytes()) {
+                        Some((name, _)) => Some(Cow::Borrowed(name)),
+                        None => Some(Cow::Owned(w)),
+                    },
                     None => None,
                 };
                 Some((keys, w))

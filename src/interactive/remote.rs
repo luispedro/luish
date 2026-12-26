@@ -14,6 +14,7 @@ use rustyline::{Cmd, KeyCode, KeyEvent, Modifiers};
 use super::complete::{Names, ShellHelper, Tab};
 use super::highlight::{Colors, Found, Query, VarKind};
 use super::history::{Changes, Sent};
+use super::keys::Edit;
 use super::menu::{Item, Kind, Matches};
 use super::{EDITOR, EXIT, EditorGuard, Request, ShellGuard};
 use crate::hash::HashMap;
@@ -60,6 +61,8 @@ thread_local! {
     /// Counts `msg::TAB` requests so late `TAB_REPLY` frames from a timed-out
     /// Tab are ignored even if still in flight when the next Tab is sent.
     static TAB_SEQ: Cell<u64> = const { Cell::new(0) };
+    /// Counts `msg::WIDGET` requests for matching `WIDGET_REPLY` frames.
+    static WIDGET_SEQ: Cell<u64> = const { Cell::new(0) };
     /// Keys typed while the last command ran that the next lines start
     /// with.
     static AHEAD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -148,6 +151,25 @@ pub fn serve_line(sh: &mut Shell, req: Request) -> Line {
                     encode_found(&mut e, &super::highlight::look_up(q, &path));
                     crate::remote::write_socket_frame(fd, msg::LOOKUP_REPLY, &e.buf);
                 }
+                msg::WIDGET => {
+                    let mut d = Dec::new(&f.data);
+                    let (Some(seq), Some(name), Some(line), Some(pos)) = (d.u64(), d.string(), d.string(), d.usize())
+                    else {
+                        continue;
+                    };
+                    let edit = if pos <= line.len() && line.is_char_boundary(pos) {
+                        super::run_widget(&name, &line, pos)
+                    } else {
+                        None
+                    };
+                    let mut e = Enc::default();
+                    e.u64(seq);
+                    encode_widget_reply(&mut e, edit.as_ref());
+                    crate::remote::write_socket_frame(fd, msg::WIDGET_REPLY, &e.buf);
+                    if EXIT.get().is_some() {
+                        break None;
+                    }
+                }
                 _ => {}
             }
         }
@@ -205,6 +227,7 @@ pub fn init_client(link: Box<dyn Link>, escape: Option<u8>) -> bool {
     ESCAPE.set(escape);
     let mut helper = ShellHelper::default();
     helper.remote_tab = Some(remote_tab);
+    helper.run_widget = Some(remote_widget);
     helper.lookup = Some(lookup);
     super::install_editor(helper)
 }
@@ -369,11 +392,11 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
     let none = || Tab::Matches(before.len(), Matches::default());
     LINK.with_borrow(|link| {
         let Some(link) = link else { return none() };
-        // Drain any stale `TAB_REPLY` from a previously timed-out Tab (and any
-        // queued lookup replies) before sending the new request.
+        // Drain any stale `TAB_REPLY` / `WIDGET_REPLY` from a previously timed-out
+        // request (and any queued lookup replies) before sending the new request.
         loop {
             match link.reply(Some(Duration::ZERO)) {
-                Reply::Frame(msg::TAB_REPLY, _) => {}
+                Reply::Frame(msg::TAB_REPLY | msg::WIDGET_REPLY, _) => {}
                 Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
                 Reply::Frame(kind, data) => {
                     let exit = kind == msg::EXIT;
@@ -418,6 +441,7 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
                     return tab.unwrap_or_else(none);
                 }
                 Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(msg::WIDGET_REPLY, _) => {}
                 Reply::Frame(kind, data) => {
                     let exit = kind == msg::EXIT;
                     link.stash(Some((kind, data)));
@@ -435,6 +459,91 @@ fn remote_tab(before: &[u8], after: &[u8]) -> Tab {
     })
 }
 
+/// Custom line-editor widget, in the client: the server runs the extension
+/// widget and returns the edit to apply.
+fn remote_widget(name: &str, line: &str, pos: usize) -> Option<Edit> {
+    LINK.with_borrow(|link| {
+        let link = link.as_ref()?;
+        loop {
+            match link.reply(Some(Duration::ZERO)) {
+                Reply::Frame(msg::TAB_REPLY | msg::WIDGET_REPLY, _) => {}
+                Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(kind, data) => {
+                    let exit = kind == msg::EXIT;
+                    link.stash(Some((kind, data)));
+                    if exit {
+                        return None;
+                    }
+                    break;
+                }
+                Reply::Disconnected => {
+                    link.stash(None);
+                    return None;
+                }
+                Reply::Timeout => break,
+            }
+        }
+        let seq = WIDGET_SEQ.get().wrapping_add(1);
+        WIDGET_SEQ.set(seq);
+        let mut e = Enc::default();
+        e.u64(seq).str(name).str(line).usize(pos);
+        if !link.send(msg::WIDGET, &e.buf) {
+            return None;
+        }
+        let until = Instant::now() + TAB_WAIT;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            match link.reply(Some(left)) {
+                Reply::Frame(msg::WIDGET_REPLY, data) => {
+                    let mut d = Dec::new(&data);
+                    if d.u64() != Some(seq) {
+                        continue;
+                    }
+                    return decode_widget_reply(&mut d)?.filter(|ed| valid_edit(line, ed));
+                }
+                Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
+                Reply::Frame(msg::TAB_REPLY, _) => {}
+                Reply::Frame(kind, data) => {
+                    let exit = kind == msg::EXIT;
+                    link.stash(Some((kind, data)));
+                    if exit {
+                        return None;
+                    }
+                }
+                Reply::Disconnected => {
+                    link.stash(None);
+                    return None;
+                }
+                Reply::Timeout => return None,
+            }
+        }
+    })
+}
+
+/// Checks that `edit` has valid UTF-8 boundaries and offsets for `line`.
+fn valid_edit(line: &str, edit: &Edit) -> bool {
+    let (start, end) = (edit.range.start, edit.range.end);
+    if start > end || end > line.len() || !line.is_char_boundary(start) || !line.is_char_boundary(end) {
+        return false;
+    }
+    let Some(new_len) = (line.len() - (end - start)).checked_add(edit.text.len()) else {
+        return false;
+    };
+    if edit.pos > new_len {
+        return false;
+    }
+    if edit.pos <= start {
+        line.is_char_boundary(edit.pos)
+    } else if edit.pos <= start + edit.text.len() {
+        edit.text.is_char_boundary(edit.pos - start)
+    } else {
+        line.is_char_boundary(end + (edit.pos - start - edit.text.len()))
+    }
+}
+
 /// A question about a file, in the client: the server answers, if it does
 /// so soon enough; a later answer is used at a later redraw.
 fn lookup(q: Query, path: &[u8]) -> Option<Found> {
@@ -444,7 +553,7 @@ fn lookup(q: Query, path: &[u8]) -> Option<Found> {
         loop {
             match link.reply(Some(Duration::ZERO)) {
                 Reply::Frame(msg::LOOKUP_REPLY, data) => store_lookup(&data),
-                Reply::Frame(msg::TAB_REPLY, _) => {}
+                Reply::Frame(msg::TAB_REPLY | msg::WIDGET_REPLY, _) => {}
                 Reply::Frame(kind, data) => {
                     link.stash(Some((kind, data)));
                     break;
@@ -479,7 +588,7 @@ fn lookup(q: Query, path: &[u8]) -> Option<Found> {
                         return Some(found);
                     }
                 }
-                Reply::Frame(msg::TAB_REPLY, _) => {}
+                Reply::Frame(msg::TAB_REPLY | msg::WIDGET_REPLY, _) => {}
                 Reply::Frame(kind, data) => {
                     link.stash(Some((kind, data)));
                     return None;
@@ -512,6 +621,39 @@ fn query(n: u8) -> Option<Query> {
     [Query::Executable, Query::Dir, Query::Exists, Query::List]
         .get(n as usize)
         .copied()
+}
+
+fn encode_widget_reply(e: &mut Enc, edit: Option<&Edit>) {
+    match edit {
+        None => {
+            e.u8(0);
+        }
+        Some(edit) => {
+            e.u8(1)
+                .usize(edit.range.start)
+                .usize(edit.range.end)
+                .str(&edit.text)
+                .usize(edit.pos);
+        }
+    }
+}
+
+fn decode_widget_reply(d: &mut Dec) -> Option<Option<Edit>> {
+    match d.u8()? {
+        0 => Some(None),
+        1 => {
+            let start = d.usize()?;
+            let end = d.usize()?;
+            let text = d.string()?;
+            let pos = d.usize()?;
+            Some(Some(Edit {
+                range: start..end,
+                text,
+                pos,
+            }))
+        }
+        _ => None,
+    }
 }
 
 fn encode_found(e: &mut Enc, f: &Found) {
@@ -988,6 +1130,77 @@ mod tests {
         LINK.set(None);
         assert!(matches!(got, Tab::Expand(0, ref s) if s == "fresh"));
     }
+
+    #[test]
+    fn remote_widget_round_trip_and_validation() {
+        use std::collections::VecDeque;
+
+        struct WidgetLink {
+            replies: RefCell<VecDeque<Reply>>,
+        }
+        impl Link for WidgetLink {
+            fn send(&self, kind: u8, _: &[u8]) -> bool {
+                assert_eq!(kind, msg::WIDGET);
+                true
+            }
+            fn reply(&self, _: Option<Duration>) -> Reply {
+                self.replies.borrow_mut().pop_front().unwrap_or(Reply::Timeout)
+            }
+            fn stash(&self, _: Option<(u8, Vec<u8>)>) {}
+        }
+
+        let seq = WIDGET_SEQ.get().wrapping_add(1);
+        let mut stale = Enc::default();
+        stale.u64(seq.wrapping_sub(1));
+        encode_widget_reply(
+            &mut stale,
+            Some(&Edit {
+                range: 0..2,
+                text: "stale".into(),
+                pos: 5,
+            }),
+        );
+        let mut fresh = Enc::default();
+        fresh.u64(seq);
+        encode_widget_reply(
+            &mut fresh,
+            Some(&Edit {
+                range: 0..2,
+                text: "sudo hi".into(),
+                pos: 7,
+            }),
+        );
+        // After the pre-send drain (Timeout), stale in-flight reply is ignored and fresh reply is returned.
+        let link = WidgetLink {
+            replies: RefCell::new(VecDeque::from([
+                Reply::Timeout,
+                Reply::Frame(msg::WIDGET_REPLY, stale.buf),
+                Reply::Frame(msg::WIDGET_REPLY, fresh.buf),
+            ])),
+        };
+        LINK.set(Some(Box::new(link)));
+        let got = remote_widget("toggle-sudo", "hi", 2).unwrap();
+        LINK.set(None);
+        assert_eq!((got.range, got.text.as_str(), got.pos), (0..2, "sudo hi", 7));
+
+        // Invalid UTF-8 boundary / out-of-range edit is rejected cleanly.
+        assert!(!valid_edit(
+            "é",
+            &Edit {
+                range: 0..1,
+                text: "x".into(),
+                pos: 1,
+            }
+        ));
+        assert!(!valid_edit(
+            "ab",
+            &Edit {
+                range: 0..2,
+                text: "é".into(),
+                pos: 1,
+            }
+        ));
+    }
 }
 
 #[cfg(fuzzing)]
@@ -1004,6 +1217,11 @@ pub(crate) fn fuzz_decode(data: &[u8]) {
         let mut e = Enc::default();
         encode_found(&mut e, &found);
         assert_eq!(decode_found(&mut Dec::new(&e.buf)), Some(found));
+    }
+    if let Some(edit) = decode_widget_reply(&mut Dec::new(data)) {
+        let mut e = Enc::default();
+        encode_widget_reply(&mut e, edit.as_ref());
+        assert!(decode_widget_reply(&mut Dec::new(&e.buf)).is_some());
     }
     let _ = decode_changes(&mut Dec::new(data));
     let _ = decode_list(data);

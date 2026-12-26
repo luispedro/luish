@@ -60,6 +60,12 @@ pub mod msg {
     /// Answered with `LOOKUP_REPLY`.
     pub const LOOKUP: u8 = b'F';
     pub const LOOKUP_REPLY: u8 = b'f';
+    /// Client to shell: a custom line-editor widget was invoked, with a
+    /// request id, the widget name, the line, and the cursor byte offset.
+    /// Answered with `WIDGET_REPLY` carrying the same request id and an
+    /// optional edit.
+    pub const WIDGET: u8 = b'G';
+    pub const WIDGET_REPLY: u8 = b'g';
 }
 
 /// How the server takes a variable of the client's environment.

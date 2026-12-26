@@ -2477,6 +2477,37 @@ sh::widget("fail-widget", || { throw "boom"; });
     assert_eq!(sh.exit_status(), 0);
 }
 
+#[cfg(feature = "plugins")]
+#[test]
+fn remote_custom_widgets() {
+    let mut sh = Pty::spawn_remote("remote-widgets", "vt100");
+    let plugin_dir = sh.dir.join(".config/luish/plugins/rw");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(
+        plugin_dir.join("extension.rhai"),
+        r#"
+sh::widget("wrap-echo", |s| "echo wrapped:" + s.buffer);
+sh::widget("override-ctrl-w", |s| #{ buffer: "echo kept:" + s.buffer, cursor: 10 });
+"#,
+    )
+    .unwrap();
+    sh.expect("$ ");
+    let run = |sh: &mut Pty, keys: &str, want: &str| {
+        sh.send(keys);
+        sh.expect(want);
+        sh.expect("\x1b[?2004h");
+    };
+    run(&mut sh, "plugin load rw\n", "\n");
+    // Unbound key bound to a custom widget runs on the server and edits on the client.
+    run(&mut sh, "bindkey '^X^E' wrap-echo\n", "\n");
+    run(&mut sh, "hello\x18\x05\n", "\nwrapped:hello\n");
+    // Overriding a default key (^W) runs the custom widget instead of backward-kill-word.
+    run(&mut sh, "bindkey '^W' override-ctrl-w\n", "\n");
+    run(&mut sh, "two words\x17\n", "\nkept:two words\n");
+    sh.send("exit 0\n");
+    assert_eq!(sh.exit_status(), 0);
+}
+
 #[test]
 fn autosuggestions() {
     let mut sh = Pty::spawn_term("suggest", "vt100");
