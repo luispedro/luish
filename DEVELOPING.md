@@ -1823,8 +1823,9 @@ no plugin completer, as luish's own completer skips it as a
   OPTION=VALUE...` (`Host::option_args`), which converts them again with the manifest (`given_options`); the rc cache
   is keyed on `config.toml` and the manifests, so changed options or declarations invalidate it. Test:
   `tests/plugins/options.sh`.
-- `fetch.rs` runs git through the shell (`command git`, in a forked child, with `GIT_TERMINAL_PROMPT=0`), with
-  `-C` a bare repository per URL in `$XDG_CACHE_HOME/luish/plugins/git/REPO-HASH` (FNV-1a of the URL). A ref is
+- `fetch.rs` runs git directly via `execve` (with `GIT_TERMINAL_PROMPT=0` and a per-repo `flock` lockfile), with
+  `-C` a bare repository per URL in `$XDG_CACHE_HOME/luish/plugins/git/REPO-HASH` (SHA-256 of the URL; existing
+  pre-0.9.0 FNV-1a checkouts and bare caches are renamed in place on first access). A ref is
   fetched with `--depth 1` and read from `FETCH_HEAD^{commit}`; a locked commit that is missing is fetched by hash,
   else with a full fetch of its ref. `git archive` into a temporary directory next to `src/REPO-HASH/COMMIT`,
   extracted with `tar` and renamed into place, so an existing directory is complete. The data directory (not the

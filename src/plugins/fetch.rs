@@ -134,9 +134,58 @@ fn repo_key(url: &str) -> String {
     format!("{base}-{hex}")
 }
 
+/// The pre-0.9.0 `REPO-HASH` directory name (64-bit FNV-1a, uncapped basename),
+/// kept so existing v0.8.0 checkouts and bare caches migrate in place.
+fn legacy_repo_key(url: &str) -> String {
+    let base = url.trim_end_matches('/');
+    let base = base.strip_suffix(".git").unwrap_or(base);
+    let base: String = base
+        .rsplit(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
+        .collect();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in url.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let base = if base.is_empty() || base.starts_with('.') {
+        "repo"
+    } else {
+        &base
+    };
+    format!("{base}-{h:016x}")
+}
+
 /// The directory with the files of `commit` of the repository at `url`.
+///
+/// If the SHA-256 directory does not exist yet but a pre-0.9.0 FNV-1a checkout
+/// does, migrates it in place with `rename(2)` (or falls back to the legacy
+/// path if renaming fails, e.g. on a read-only filesystem).
 pub fn checkout(data: &[u8], url: &str, commit: &str) -> Vec<u8> {
-    [data, b"/src/", repo_key(url).as_bytes(), b"/", commit.as_bytes()].concat()
+    let new_repo = [data, b"/src/", repo_key(url).as_bytes()].concat();
+    let new_dir = [new_repo.as_slice(), b"/", commit.as_bytes()].concat();
+    if sys::is_dir(&new_dir) {
+        return new_dir;
+    }
+    let old_repo = [data, b"/src/", legacy_repo_key(url).as_bytes()].concat();
+    let old_dir = [old_repo.as_slice(), b"/", commit.as_bytes()].concat();
+    if !sys::is_dir(&old_dir) {
+        return new_dir;
+    }
+    if !sys::is_dir(&new_repo) && std::fs::rename(to_path(&old_repo), to_path(&new_repo)).is_ok() {
+        return new_dir;
+    }
+    if sys::is_dir(&new_dir) {
+        return new_dir;
+    }
+    if sys::is_dir(&new_repo) && std::fs::rename(to_path(&old_dir), to_path(&new_dir)).is_ok() {
+        let _ = std::fs::remove_dir(to_path(&old_repo));
+        return new_dir;
+    }
+    if sys::is_dir(&new_dir) { new_dir } else { old_dir }
 }
 
 /// Whether `url` is a safe git repository URL (no leading `-`, control
@@ -219,9 +268,24 @@ impl Drop for RepoLock {
     }
 }
 
+/// Migrates a pre-0.9.0 FNV-1a bare repository cache directory in `base` to
+/// its SHA-256 name if the new directory does not exist yet.
+fn migrate_repo_cache(base: &[u8], url: &str, new_dir: &[u8]) {
+    if sys::is_dir(new_dir) {
+        return;
+    }
+    let old = [base, b"/", legacy_repo_key(url).as_bytes()].concat();
+    let head = [old.as_slice(), b"/HEAD"].concat();
+    if sys::is_dir(&old) && to_path(&head).is_file() {
+        let _ = std::fs::rename(to_path(&old), to_path(new_dir));
+    }
+}
+
 /// The bare repository for `url`, created if it doesn't exist.
 fn repository(sh: &mut Shell, url: &str) -> Result<Vec<u8>, String> {
-    let dir = [git_dir(sh)?.as_slice(), b"/", repo_key(url).as_bytes()].concat();
+    let base = git_dir(sh)?;
+    let dir = [base.as_slice(), b"/", repo_key(url).as_bytes()].concat();
+    migrate_repo_cache(&base, url, &dir);
     if !sys::is_dir(&dir) {
         std::fs::create_dir_all(to_path(&dir)).map_err(|e| format!("cannot create {}: {e}", show(&dir)))?;
         if let Some(cache) = crate::startcache::cache_dir(sh) {
@@ -483,7 +547,10 @@ fn show(p: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_symlinks, is_hash, newest_release, repo_key, sha256, valid_ref, valid_subdir, valid_url};
+    use super::{
+        check_symlinks, checkout, is_hash, legacy_repo_key, migrate_repo_cache, newest_release, repo_key, sha256,
+        valid_ref, valid_subdir, valid_url,
+    };
 
     #[test]
     fn sha256_vectors() {
@@ -513,6 +580,60 @@ mod tests {
         assert!(repo_key("file:///tmp/..").starts_with("repo-"));
         let long = format!("https://example.com/{}.git", "a".repeat(200));
         assert!(repo_key(&long).len() <= 129);
+        let old = legacy_repo_key("https://github.com/luispedro/luish.git");
+        assert!(old.starts_with("luish-") && old.len() == "luish-".len() + 16, "{old}");
+        assert_ne!(k, old);
+    }
+
+    #[test]
+    fn legacy_checkout_and_cache_migration() {
+        use std::os::unix::ffi::OsStrExt;
+        let base = std::env::temp_dir().join(format!("luish-migrate-test-{}", crate::sys::getpid()));
+        let _ = std::fs::remove_dir_all(&base);
+        let url = "https://github.com/luispedro/luish-extra.git";
+        let old_key = legacy_repo_key(url);
+        let new_key = repo_key(url);
+        let c1 = "1".repeat(40);
+        let c2 = "2".repeat(40);
+
+        // Case 1: migrating an entire legacy repo directory with multiple commits.
+        let data1 = base.join("case1");
+        std::fs::create_dir_all(data1.join("src").join(&old_key).join(&c1)).unwrap();
+        std::fs::create_dir_all(data1.join("src").join(&old_key).join(&c2)).unwrap();
+        std::fs::write(data1.join("src").join(&old_key).join(&c1).join("a.rhai"), b"ok").unwrap();
+        let got = checkout(data1.as_os_str().as_bytes(), url, &c1);
+        let expected = data1.join("src").join(&new_key).join(&c1);
+        assert_eq!(got, expected.as_os_str().as_bytes());
+        assert!(expected.join("a.rhai").is_file());
+        assert!(data1.join("src").join(&new_key).join(&c2).is_dir());
+        assert!(!data1.join("src").join(&old_key).exists());
+
+        // Case 2: migrating a legacy commit when the new repo directory already exists.
+        let data2 = base.join("case2");
+        std::fs::create_dir_all(data2.join("src").join(&new_key).join(&c2)).unwrap();
+        std::fs::create_dir_all(data2.join("src").join(&old_key).join(&c1)).unwrap();
+        std::fs::write(data2.join("src").join(&old_key).join(&c1).join("b.rhai"), b"ok").unwrap();
+        let got = checkout(data2.as_os_str().as_bytes(), url, &c1);
+        let expected = data2.join("src").join(&new_key).join(&c1);
+        assert_eq!(got, expected.as_os_str().as_bytes());
+        assert!(expected.join("b.rhai").is_file());
+        assert!(data2.join("src").join(&new_key).join(&c2).is_dir());
+        assert!(!data2.join("src").join(&old_key).exists());
+
+        // Case 3: bare git cache migration (requires HEAD).
+        let git_base = base.join("git");
+        std::fs::create_dir_all(git_base.join(&old_key)).unwrap();
+        let new_git = git_base.join(&new_key);
+        // Empty dir without HEAD is not migrated.
+        migrate_repo_cache(git_base.as_os_str().as_bytes(), url, new_git.as_os_str().as_bytes());
+        assert!(!new_git.exists());
+        // With HEAD, the bare repo is renamed in place.
+        std::fs::write(git_base.join(&old_key).join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+        migrate_repo_cache(git_base.as_os_str().as_bytes(), url, new_git.as_os_str().as_bytes());
+        assert!(new_git.join("HEAD").is_file());
+        assert!(!git_base.join(&old_key).exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
