@@ -21,10 +21,10 @@ sh::hook("precmd", |status| {
     started = ();
     let after = 10.0;
     try {
-        after = parse_float(sh::getvar("LUISH_NOTIFY_AFTER") ?? "10");
+        after = parse_float(sh::env_or("LUISH_NOTIFY_AFTER", "10"));
     } catch {
     }
-    if took < after || sh::run("[ -t 1 ]") != 0 {
+    if took < after || !sh::isatty(1) {
         return;
     }
     // The text can't hold C0 or C1 control characters, nor the title a `;`.

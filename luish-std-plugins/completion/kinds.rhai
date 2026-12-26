@@ -420,7 +420,7 @@ fn remote(cur) {
 fn man_dirs() {
     let path = sh::getvar("MANPATH") ?? "";
     if path == "" || path.starts_with(":") || path.ends_with(":") || path.contains("::") {
-        let r = sh::capture(["manpath", "-q"]);
+        let r = sh::capture_cached(300, ["manpath", "-q"], #{timeout: 1.5});
         let found = if r.status == 0 { r.out } else { "/usr/local/share/man:/usr/share/man" };
         path = if path == "" { found } else { path + ":" + found };
     }
@@ -613,7 +613,7 @@ fn members(cur, words) {
     if mode != "x" || archive == () || !fs::is_file(tilde(archive)) {
         return ();
     }
-    let r = sh::capture(["tar", "-tf", tilde(archive)]);
+    let r = sh::capture(["tar", "-tf", tilde(archive)], #{timeout: 1.5});
     if r.status != 0 {
         return [];
     }

@@ -1586,7 +1586,7 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   the quoting bash-completion gives the word (`~` as `\~`), so the bridge replaces the quoting functions; its
   `-o` options are in `copts`, since completion functions have a local `opts`.
 - `luish-std-plugins/notify.rhai`: `preexec` notes the time and the line, and `precmd` sends `ESC ]777;notify;TITLE;BODY
-  BEL` to fd 1 (if it is a terminal: `[ -t 1 ]`) when `.elapsed` reaches `$LUISH_NOTIFY_AFTER` (10 s), with control
+  BEL` to fd 1 (if it is a terminal: `sh::isatty(1)`) when `.elapsed` reaches `$LUISH_NOTIFY_AFTER` (10 s), with control
   characters taken out of the line. Rhai's backtick strings don't take `\x` escapes, so the sequence is built from
   quoted strings. Not in the shell itself, since only the terminal knows whether its window has focus, and focus
   reports (`?1004`) would reach the commands' input. Test: `notify_plugin` in `tests/interactive.rs`.
@@ -1611,7 +1611,7 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   `lib::check_spec(spec)` statically validates specs (unmapped value-taking options when `guess_values` isn't set,
   duplicate/dead keys, unknown built-in kinds) across `subs` and `modes`. `@std/completion/help` (`help.rhai`) wraps
   `lib::help_spec` (`help::text`, `help::commands` returning `()` when empty, `help::spec`, `help::sub`) using
-  `sh::capture_cached` with `env: #{COLUMNS: "400"}` and a 3 s timeout; cargo's subcommands, rustup, uv and pixi are
+  `sh::capture_cached` with `env: #{COLUMNS: "400"}` and a 1.5 s timeout (under the 2 s completion budget); cargo's subcommands, rustup, uv and pixi are
   read this way (each takes about 10 ms), and openssl's commands from their `-help`, but pip, conda and npm are written
   out, as they take 60 to 300 ms to start. `kinds.rhai` also exports `with_suffix` (2- and 3-arg with skipped
   directory names), `compressed`, `with_words`, `sep_list`/`comma_list`, `xdg_config`/`xdg_data`/`xdg_cache`,

@@ -16,18 +16,18 @@ fn takes_value(w) {
     w in ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"]
 }
 
-fn tilde(p) {
-    if p == "~" || p.starts_with("~/") {
-        let home = sh::getvar("HOME") ?? "";
-        return home + p.sub_string(1);
-    }
-    p
-}
-
 // The lines git prints, without its errors, or [] if it fails (`g` is git
 // and its options, and `args` the words after them).
 fn git_lines(g, args) {
-    let r = sh::capture(g + args);
+    let r = sh::capture(g + args, #{timeout: 1.5});
+    if r.status != 0 || r.out == "" {
+        return [];
+    }
+    r.out.split("\n")
+}
+
+fn git_lines_cached(g, args, opts) {
+    let r = sh::capture_cached(300, g + args, opts);
     if r.status != 0 || r.out == "" {
         return [];
     }
@@ -40,7 +40,7 @@ fn git_lines(g, args) {
 fn commands(g) {
     let out = [];
     let section = "";
-    for line in git_lines(["env", "LC_ALL=C"] + g, ["help", "-a", "--no-aliases"]) {
+    for line in git_lines_cached(g, ["help", "-a", "--no-aliases"], #{env: #{LC_ALL: "C"}, timeout: 1.5}) {
         if !line.starts_with("   ") {
             if line != "" {
                 section = line;
@@ -94,7 +94,7 @@ fn options(g, cmd, cur, extra) {
     let out = [];
     let negated = false;
     let listed = [];
-    for l in git_lines(g, [cmd, "--git-completion-helper"]) {
+    for l in git_lines_cached(g, [cmd, "--git-completion-helper"], #{timeout: 1.5}) {
         listed += l.split();
     }
     for o in listed + extra {
@@ -565,12 +565,12 @@ fn complete(words, i) {
                 // The option's value.
                 return if w in ["-C", "--git-dir", "--work-tree", "--exec-path"] { () } else { [] };
             }
-            g += [w, if w == "-c" { words[j + 1] } else { tilde(words[j + 1]) }];
+            g += [w, if w == "-c" { words[j + 1] } else { kinds::tilde(words[j + 1]) }];
             j += 2;
         } else if w.starts_with("-") {
             if w.starts_with("--git-dir=") || w.starts_with("--work-tree=") {
                 let eq = w.index_of('=');
-                g.push(w.sub_string(0, eq + 1) + tilde(w.sub_string(eq + 1)));
+                g.push(w.sub_string(0, eq + 1) + kinds::tilde(w.sub_string(eq + 1)));
             } else if w.starts_with("--namespace=") || w == "--bare" {
                 g.push(w);
             }

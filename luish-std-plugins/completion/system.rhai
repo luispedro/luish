@@ -38,6 +38,7 @@ fn units(cur, words, ctx, loaded, suffix) {
     let r = sh::capture(
         ["systemctl"] + (if user { ["--user"] } else { [] }) +
             ["list-units", "--all", "--plain", "--no-legend", "--full", "--no-pager"],
+        #{timeout: 1.5},
     );
     for line in r.out.split("\n") {
         let w = line.split();
@@ -72,13 +73,13 @@ fn units(cur, words, ctx, loaded, suffix) {
 // The variables of the manager's environment.
 fn manager_env(words, ctx) {
     let user = if user_mode(words, ctx) { ["--user"] } else { [] };
-    let r = sh::capture(["systemctl"] + user + ["show-environment"]);
+    let r = sh::capture(["systemctl"] + user + ["show-environment"], #{timeout: 1.5});
     r.out.split("\n").filter(|l| l.contains("=")).map(|l| l.sub_string(0, l.index_of("=")))
 }
 
 // The IDs of the login sessions, with their users.
 fn sessions() {
-    let r = sh::capture(["loginctl", "list-sessions", "--no-legend", "--no-pager"]);
+    let r = sh::capture(["loginctl", "list-sessions", "--no-legend", "--no-pager"], #{timeout: 1.5});
     let out = [];
     for line in r.out.split("\n") {
         let w = line.split();
@@ -90,7 +91,7 @@ fn sessions() {
 }
 
 fn seats() {
-    let r = sh::capture(["loginctl", "list-seats", "--no-legend", "--no-pager"]);
+    let r = sh::capture(["loginctl", "list-seats", "--no-legend", "--no-pager"], #{timeout: 1.5});
     r.out.split("\n").map(|l| l.split()).filter(|w| !w.is_empty()).map(|w| w[0])
 }
 
@@ -117,7 +118,7 @@ fn tmux_targets(cur) {
     let colon = cur.index_of(":");
     if colon >= 0 {
         let s = cur.sub_string(0, colon);
-        let r = sh::capture(["tmux", "list-windows", "-t", s, "-F", "#I\t#W"]);
+        let r = sh::capture(["tmux", "list-windows", "-t", s, "-F", "#I\t#W"], #{timeout: 1.5});
         let out = [];
         for line in r.out.split("\n") {
             let tab = line.index_of("\t");
@@ -127,7 +128,7 @@ fn tmux_targets(cur) {
         }
         return #{prefix: cur.sub_string(0, colon + 1), candidates: out};
     }
-    let r = sh::capture(["tmux", "list-sessions", "-F", "#S\t#{session_windows} windows"]);
+    let r = sh::capture(["tmux", "list-sessions", "-F", "#S\t#{session_windows} windows"], #{timeout: 1.5});
     let out = [];
     for line in r.out.split("\n") {
         let tab = line.index_of("\t");

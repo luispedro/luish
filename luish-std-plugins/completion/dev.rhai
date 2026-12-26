@@ -146,7 +146,7 @@ fn cargo_profiles() {
 
 // The installed toolchains of rustup.
 fn toolchains() {
-    let r = sh::capture(["rustup", "toolchain", "list"]);
+    let r = sh::capture_cached(300, ["rustup", "toolchain", "list"], #{timeout: 1.5});
     let out = ["stable", "beta", "nightly"];
     for line in r.out.split("\n") {
         let t = line.split();
@@ -158,12 +158,12 @@ fn toolchains() {
 }
 
 fn rust_targets() {
-    let r = sh::capture(["rustc", "--print", "target-list"]);
+    let r = sh::capture_cached(300, ["rustc", "--print", "target-list"], #{timeout: 1.5});
     r.out.split("\n").filter(|t| t != "")
 }
 
 fn rust_components() {
-    let r = sh::capture(["rustup", "component", "list"]);
+    let r = sh::capture_cached(300, ["rustup", "component", "list"], #{timeout: 1.5});
     let out = [];
     for line in r.out.split("\n") {
         let w = line.split();
@@ -183,7 +183,7 @@ fn ninja_targets(words, ctx) {
     let cmd = ["ninja"] + (if dir == () { [] } else { ["-C", kinds::tilde(dir)] })
         + (if file == () { [] } else { ["-f", kinds::tilde(file)] }) + ["-t", "targets", "all"];
     let out = [];
-    for line in sh::capture(cmd).out.split("\n") {
+    for line in sh::capture(cmd, #{timeout: 1.5}).out.split("\n") {
         let c = line.index_of(": ");
         if c > 0 {
             out.push(line.sub_string(0, c));
@@ -290,7 +290,7 @@ fn cargo() {
     let names = #{};
     let order = [];
     let descs = #{};
-    for line in sh::capture(["cargo", "--list"]).out.split("\n") {
+    for line in sh::capture_cached(300, ["cargo", "--list"], #{timeout: 1.5}).out.split("\n") {
         if !line.starts_with(" ") {
             continue;
         }

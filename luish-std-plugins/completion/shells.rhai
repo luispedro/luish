@@ -51,7 +51,7 @@ fn shopt_options() {
 
 // zsh's options, from zsh.
 fn zsh_options() {
-    let r = sh::capture(["zsh", "-fc", "print -l ${(ko)options}"]);
+    let r = sh::capture_cached(300, ["zsh", "-fc", "print -l ${(ko)options}"], #{timeout: 1.5});
     if r.status == 0 { r.out.split("\n") } else { [] }
 }
 

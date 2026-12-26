@@ -5,7 +5,7 @@
 let bridge = sh::plugin_dir() + "/bridge.bash";
 
 sh::completer("-default-", |words, i| {
-    let r = sh::capture(["env", "BASH_ENV=", "bash", bridge, `${i}`] + words);
+    let r = sh::capture(["bash", bridge, `${i}`] + words, #{env: #{BASH_ENV: ""}, timeout: 1.5});
     if r.status != 0 {
         return ();   // filenames
     }

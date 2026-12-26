@@ -738,7 +738,7 @@ Std's `kinds` module (`import "@std/completion/kinds" as kinds;`) provides reusa
 
 For commands whose `--help` or `-h` output is regular enough to parse dynamically, `@std/completion/help` (`import "@std/completion/help" as help;`) provides:
 
-- `help::text(path)` / `help::text(path, how)`: runs `path` (space-separated command and subcommands, validated with `kinds::is_name`) with `COLUMNS=400`, cached for 300 s. `how` is an optional map with `flag` (default `"-h"`), `stderr`, `timeout` (default `3`), `sub_spec`, and `help_command`.
+- `help::text(path)` / `help::text(path, how)`: runs `path` (space-separated command and subcommands, validated with `kinds::is_name`) with `COLUMNS=400`, cached for 300 s. `how` is an optional map with `flag` (default `"-h"`), `stderr`, `timeout` (default `1.5`), `sub_spec`, and `help_command`.
 - `help::commands(text)`: extracts indented `NAME DESCRIPTION` command lines under any heading as a `commands` table, returning `()` if none are found.
 - `help::spec(path)` / `help::spec(path, how)`: builds a spec with `lib::help_spec`, `guess_values: true`, and `sub_spec` / `help_subcommand` from `how`.
 - `help::sub(path, word)` / `help::sub(path, word, how)`: builds a subcommand's spec from its help, or `()` if it has neither options nor subcommands.

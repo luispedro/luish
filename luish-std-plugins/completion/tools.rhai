@@ -30,7 +30,7 @@ fn zip_members(cur, words, ctx) {
     if !fs::is_file(archive) && fs::is_file(archive + ".zip") {
         archive += ".zip";
     }
-    let r = sh::capture(["unzip", "-Z1", archive]);
+    let r = sh::capture(["unzip", "-Z1", archive], #{timeout: 1.5});
     if r.status != 0 {
         return ();
     }
@@ -51,7 +51,7 @@ fn fstypes() {
 
 // ripgrep's file types.
 fn rg_types() {
-    let r = sh::capture(["rg", "--type-list"]);
+    let r = sh::capture_cached(300, ["rg", "--type-list"], #{timeout: 1.5});
     let out = [];
     for line in r.out.split("\n") {
         let c = line.index_of(":");

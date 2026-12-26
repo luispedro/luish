@@ -5,7 +5,7 @@
 //   flag          option that prints the help (default `"-h"`)
 //   stderr        `sh::capture` stderr mode (e.g. `"merge"` for tools that
 //                 write help to stderr)
-//   timeout       seconds before giving up (default `3`)
+//   timeout       seconds before giving up (default `1.5`, under luish's 2 s completion budget)
 //   sub_spec      module whose `sub_spec(PATH, SUB)` completes the
 //                 subcommands of PATH (e.g. `"dev"` or `sh::plugin_dir() + "/dynamic"`)
 //   help_command  whether `PROG help` takes the names of the commands (clap)
@@ -24,7 +24,7 @@ fn text(path, how) {
             return "";
         }
     }
-    let opts = #{env: #{COLUMNS: "400"}, timeout: how.timeout ?? 3};
+    let opts = #{env: #{COLUMNS: "400"}, timeout: how.timeout ?? 1.5};
     if how.stderr != () {
         opts.stderr = how.stderr;
     }

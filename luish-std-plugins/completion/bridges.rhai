@@ -11,7 +11,7 @@ import "kinds" as kinds;
 // candidates are extensions of filenames, 16: directories only). For a
 // word `--flag=VALUE`, the candidates are the values.
 fn cobra(words, i) {
-    let r = sh::capture([words[0], "__complete"] + words.extract(1, i));
+    let r = sh::capture([words[0], "__complete"] + words.extract(1, i), #{timeout: 1.5});
     let lines = r.out.split("\n");
     let last = lines.pop();
     if r.status != 0 || last == () || !last.starts_with(":") {
@@ -82,7 +82,7 @@ fn click(words, i) {
     let line = sh::quote(words.extract(0, if cur == "" { i } else { i + 1 })) + (if cur == "" { " " } else { "" });
     let env = #{COMP_WORDS: line, COMP_CWORD: cur};
     env[envvar] = "fish_complete";
-    let r = sh::capture([words[0]], #{env: env});
+    let r = sh::capture([words[0]], #{env: env, timeout: 1.5});
     if r.status != 0 {
         return ();
     }
@@ -157,7 +157,7 @@ fn plain(desc) {
 // `filenames`, or `attrs` for attribute paths, which go on), then one
 // candidate per line, with a tab and its description.
 fn nix(words, i) {
-    let r = sh::capture([words[0]] + words.extract(1, i), #{env: #{NIX_GET_COMPLETIONS: `${i}`}});
+    let r = sh::capture([words[0]] + words.extract(1, i), #{env: #{NIX_GET_COMPLETIONS: `${i}`}, timeout: 1.5});
     let lines = r.out.split("\n");
     if lines.is_empty() || lines[0] == "" {
         return ();

@@ -12,7 +12,7 @@ import "kinds" as kinds;
 // The lines of the output of a command (the program and its arguments),
 // without empty ones.
 fn lines(argv) {
-    sh::capture(argv).out.split("\n").filter(|l| l != "")
+    sh::capture(argv, #{timeout: 1.5}).out.split("\n").filter(|l| l != "")
 }
 
 fn apt_available(cur) {
