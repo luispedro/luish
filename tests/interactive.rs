@@ -285,8 +285,7 @@ impl Pty {
     }
 
     /// Waits until the shell itself is blocked in a `read` of `count` bytes
-    /// from `fd`, for which `reading` is true. The line editor reads 1024
-    /// bytes from fd 0.
+    /// from `fd`, for which `reading` is true.
     fn wait_for_read(&mut self, reading: impl Fn(u64, u64) -> bool) {
         let read = libc::SYS_read.to_string();
         let hex = |f: Option<&str>| f.and_then(|f| u64::from_str_radix(f.trim_start_matches("0x"), 16).ok());
@@ -882,8 +881,10 @@ fn interrupt_shell_read() {
     let out = sh.expect("\n$ ");
     assert!(!out.contains("\nafter\n"), "the line went on after Ctrl-C:\n{out}");
     assert_has(&sh.run("echo st=$?"), "st=130\n");
-    // So does `read`, which reads a byte at a time.
-    sh.send("read x; echo after\n");
+    // So does `read`, which reads a byte at a time. Print a marker first so
+    // `wait_for_read` cannot match `TERM=dumb`'s 1-byte prompt reader.
+    sh.send("echo ready; read x; echo after\n");
+    sh.expect("\nready\n");
     sh.wait_for_read(|fd, count| fd == 0 && count == 1);
     sh.send("\x03");
     let out = sh.expect("\n$ ");

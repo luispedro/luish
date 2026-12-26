@@ -978,10 +978,14 @@ pub fn read_answer() -> Option<Vec<u8>> {
     let mut line = Vec::new();
     let mut buf = [0u8; 1];
     loop {
+        if crate::signals::is_pending(libc::SIGINT) {
+            sys::write_all(2, b"\n");
+            return None;
+        }
         match sys::read(0, &mut buf, true) {
             Ok(1) if buf[0] == b'\n' => return Some(line),
             Ok(1) => line.push(buf[0]),
-            Err(libc::EINTR) if !crate::signals::is_pending(libc::SIGINT) => {}
+            Err(libc::EINTR) => {}
             _ => {
                 sys::write_all(2, b"\n");
                 return None;
@@ -998,18 +1002,18 @@ fn read_plain_line() -> Line {
     let mut line = Vec::new();
     let mut buf = [0u8; 1];
     loop {
+        if crate::signals::is_pending(libc::SIGINT) {
+            // Ctrl-C at the prompt is a key, as in the editor, and not
+            // a signal for the shell to handle.
+            crate::signals::clear_pending(libc::SIGINT as usize);
+            sys::write_all(1, b"\n");
+            return Line::Interrupted;
+        }
         match sys::read(0, &mut buf, true) {
             Ok(1) if buf[0] == b'\n' => break,
             // A backspace that the terminal didn't apply, as rustyline does.
             Ok(1) if buf[0] == 0x08 => while line.pop().is_some_and(|c| c & 0xc0 == 0x80) {},
             Ok(1) => line.push(buf[0]),
-            Err(libc::EINTR) if crate::signals::is_pending(libc::SIGINT) => {
-                // Ctrl-C at the prompt is a key, as in the editor, and not
-                // a signal for the shell to handle.
-                crate::signals::clear_pending(libc::SIGINT as usize);
-                sys::write_all(1, b"\n");
-                return Line::Interrupted;
-            }
             Err(libc::EINTR) => {}
             // End of file: what was typed before it is a line.
             _ if line.is_empty() => return Line::Eof,
