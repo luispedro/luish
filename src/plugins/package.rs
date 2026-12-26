@@ -2820,8 +2820,8 @@ pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], trust: Trust
             out.push_str(&line);
         }
     }
-    // Only a fetch of everything is a record.
-    if let (true, None, Some(file)) = (names.is_empty(), age, updates_path(sh))
+    // Only a complete fetch of everything (with no source errors) is a record.
+    if let (true, true, None, Some(file)) = (names.is_empty(), problems.is_empty(), age, updates_path(sh))
         && let Err(e) = write_now(&file, &updates_text("plugin fetch", &record))
     {
         sh.berr(cmd, e);
@@ -2846,7 +2846,9 @@ pub fn fetch_updates(sh: &mut Shell, cmd: &[u8], names: &[Vec<u8>], trust: Trust
             )]),
         });
     }
-    Ok(sh.out_status(out.as_bytes()))
+    Ok(sh
+        .out_status(out.as_bytes())
+        .max(if problems.is_empty() { 0 } else { 1 }))
 }
 
 /// The path of the plugin that `plugin load ARG` loads from a source (`ARG`

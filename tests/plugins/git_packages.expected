@@ -224,6 +224,11 @@ status 0
 luish: ~/.config/luish/config.toml: line 2: file://~/nosuch: git fetch failed (status 128)
 status 1
 status 0
+--- plugin fetch fails and skips updates.toml when an available source fails
+luish: 1: __luish_internal plugin: gone: git fetch failed (status 128)
+    __luish_internal plugin fetch; echo "status $?"
+status 1
+no updates.toml
 --- nothing to lock: no lock file
 No plugins enabled and no git sources
 status 0

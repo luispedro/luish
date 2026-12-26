@@ -151,6 +151,14 @@ auto_cache
 # (git's own messages vary with its version.)
 $SH -c '__luish_internal plugin sync; echo "status $?"' 2>&1 | grep -e "^$SH" -e status | sed "s|$SH|luish|; s|$HOME|~|g"
 $SH -c '__luish_internal plugin check; echo "status $?"' 2>&1 | grep -e "^$SH" -e status | sed "s|$SH|luish|; s|$HOME|~|g"
+echo '--- plugin fetch fails and skips updates.toml when an available source fails'
+rm -f "$HOME/.local/share/luish/plugins/updates.toml"
+cat > "$C/config.toml" <<X
+[plugins.available]
+gone = { git = "file://$HOME/nosuch" }
+X
+$SH -c '__luish_internal plugin fetch; echo "status $?"' 2>&1 | grep -e "^$SH" -e status | sed "s|$SH|luish|; s|$HOME|~|g"
+test ! -e "$HOME/.local/share/luish/plugins/updates.toml" && echo "no updates.toml"
 echo '--- nothing to lock: no lock file'
 rm "$C/plugins.lock" "$C/config.toml"
 cmd '__luish_internal plugin sync; echo "status $?"'
