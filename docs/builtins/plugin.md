@@ -55,13 +55,14 @@ warning.
 load by name and that aren't loaded: those in the plugin directory, and
 those of the sources in `config.toml` that are installed, except the
 libraries (plugins for other plugins to use, whose `plugin.toml` says
-`library = true`), which `-a` (or `--all`) adds. `plugin unload`
-removes plugins and their hooks; each is named as `plugin list-loaded`
-shows it, or as `plugin load` was given it (such as `std/NAME`).
+`library = true`), which `-a` (or `--all`) adds. `plugin unload` removes
+plugins and their hooks, completers, built-in commands and custom widgets;
+each is named as `plugin list-loaded` shows it, or as `plugin load` was
+given it (such as `std/NAME`).
 
 `plugin run` runs the Rhai file `file`, or the Rhai code `code`, once,
-without loading a plugin: it can't register hooks, completers or
-commands (that is an error: use `plugin load -c`), and it doesn't unload
+without loading a plugin: it can't register hooks, completers, commands or
+widgets (that is an error: use `plugin load -c`), and it doesn't unload
 or reload any plugin. The Rhai variable `argv` is an array of `file` (or
 `-c`) and the `arg`s. The exit status is the value of the last statement
 (or of `return`), if it is an integer (modulo 256) or a boolean (true is
@@ -128,14 +129,15 @@ it is an error if there was none, or if a source to update wasn't fetched
 then (such as one added to `config.toml` since). A source whose lock has
 moved since that fetch keeps its commit. With `--reuse=age`, `plugin
 update` and `plugin fetch` do the same if that fetch ran at most `age` ago
-(a number of seconds, or of minutes, hours, days or weeks with `m`, `h`, `d`
-or `w`, such as `15m`; 15 minutes without `=age`), and otherwise fetch as
-usual; `plugin fetch` then only says what that fetch found, and they also
-fetch as usual if a source wasn't fetched then. Both then start with
-`Using the updates fetched ... ago`. Interactive shells load the plugins in
-`plugins.enabled` at startup, from the commits in `plugins.lock`, without
-running git. With `--no-plugins`, `plugin load`, `plugin add`, `plugin
-sync`, `plugin update`, `plugin fetch` and `plugin check` do nothing.
+(a number of seconds, plain or with `s`, or of minutes, hours, days or
+weeks with `m`, `h`, `d` or `w`, such as `15m`; 15 minutes without
+`=age`), and otherwise fetch as usual; `plugin fetch` then only says what
+that fetch found, and they also fetch as usual if a source wasn't fetched
+then. Both then start with `Using the updates fetched ... ago`.
+Interactive shells load the plugins in `plugins.enabled` at startup, from
+the commits in `plugins.lock`, without running git. With `--no-plugins`,
+`plugin load`, `plugin add`, `plugin sync`, `plugin update`, `plugin fetch`
+and `plugin check` do nothing.
 
 `plugin` is a built-in only in interactive shells (and their subshells).
 Anywhere, `__luish_internal plugin` does the same.

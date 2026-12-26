@@ -8,19 +8,24 @@ style --clear
 style -c [scheme | dark light [default]]
 style --detect
 style --terminal-colors [on | off]
-style -s scheme [name [value...] | -r name... | -i [parent] | --delete]
+style -s scheme [name [value...] | -r name... | -i parent | --delete]
 style -d name value... | -d -r name...
 ```
 
 Show or change the line editor's styles and colour scheme.
 
+`style` is a built-in only in interactive shells (and their subshells).
+Anywhere, `__luish_internal style` does the same.
+
 A style is a name, such as `keyword` or `command.unknown`, and a value:
 words that give a colour, a background colour and attributes. The names
 are dotted, and a style that is not set takes what it doesn't say from
-its parent (`command.alias` from `command`); the names of the menus and
-of `plugin`'s output then fall back to a name by what they mean, such as
-`ui.ok` or `ui.dim`. See the user documentation on syntax highlighting
-for the names and values, and on colour schemes.
+its parent (`command.alias` from `command`); `warning`, `suggestion`, the
+menus (`menu.*`, `jobs.*`) and `plugin`'s output then fall back to a name
+by what they mean, such as `ui.ok` or `ui.dim` (and `menu.directory` and
+`menu.executable` to `command.directory` and `command.external`). See the
+user documentation on syntax highlighting for the names and values, and on
+colour schemes.
 Prompts also use the styles, with `%[style:name]` (when
 `setopt prompt.percent` is on).
 
@@ -53,15 +58,15 @@ use.
 `config.toml` does: with a name and a value, it sets the style in the
 scheme (defining it if it isn't), with a name alone it shows it, and with
 nothing else it lists the scheme. `-r` removes styles from the scheme,
-`-i` sets the scheme it inherits from (none if empty), and `--delete`
-removes the scheme (a built-in one goes back to how it was).
+`-i` sets the scheme it inherits from (none if `parent` is empty, `''`),
+and `--delete` removes the scheme (a built-in one goes back to how it was).
 
 A scheme's names `terminal.background`, `terminal.foreground`,
 `terminal.cursor` and `terminal.palette` are the terminal's own colours,
 which the shell sets while the scheme is in use and puts back afterwards
 (as a scheme's `terminal` table in `config.toml` gives them): each value
-is a `#rrggbb` colour, and `terminal.palette` up to 16, for colours 0 to
-15 of the terminal's palette.
+is a `#rrggbb` (or `#rgb`) colour, and `terminal.palette` up to 16, for
+colours 0 to 15 of the terminal's palette.
 
 `--terminal-colors off` (or `--terminal-colours`) keeps the terminal's own
 colours whatever the scheme says, as `terminal-colors = false` in the

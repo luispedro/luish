@@ -40,8 +40,9 @@ is removed.
 `-D`
 : Replace `$HOME` at the start of an argument with `~`.
 
-`-m pattern`
-: Keep only the arguments that match the pattern (the first argument).
+`-m`
+: Take the first argument as a pattern and keep only the remaining
+  arguments that match it.
 
 `-o`, `-O`
 : Sort the arguments in ascending or descending byte order; with `-i`,
@@ -80,7 +81,7 @@ is removed.
 
 `-v name`
 : Set the variable `name` to the output instead of writing it, without the
-  final newline.
+  final newline (kept when `-l` is also given, unless `-n`).
 
 `-s`
 : Add the arguments, separated by spaces, to the history as a new entry,

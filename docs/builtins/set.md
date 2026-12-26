@@ -1,8 +1,8 @@
 # `set`
 
 ```text
-set [-abCefhImnuvx] [-o option]... [argument...]
-set [+abCefhImnuvx] [+o option]... [argument...]
+set [-abCefhImnpuvxEV] [-o option]... [argument...]
+set [+abCefhImnpuvxEV] [+o option]... [argument...]
 set -- [argument...]
 set -o | +o
 ```
@@ -46,6 +46,9 @@ Arguments after the options replace the positional parameters (`$1`, `$2`,
 `-n` noexec
 : Read commands without running them (ignored in interactive shells).
 
+`-p` privileged
+: Accepted for compatibility.
+
 `-u` nounset
 : Expanding an unset variable is an error.
 
@@ -59,6 +62,9 @@ Arguments after the options replace the positional parameters (`$1`, `$2`,
 : A pipeline's status is that of its last command that failed, or 0 if
   none did (not only that of its last command). A background pipeline
   keeps the setting it started with.
+
+`-o nolog`
+: Accepted for compatibility.
 
 `-E` emacs, `-V` vi
 : Line editing mode of an interactive shell.

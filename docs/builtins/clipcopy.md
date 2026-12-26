@@ -17,7 +17,8 @@ git log -1 --format=%H | clipcopy
 clipcopy ~/.ssh/id_ed25519.pub
 ```
 
-The text is copied as it is, with its final newline if it has one.
+The text is copied as it is (up to 64 MiB), with its final newline if it
+has one.
 
 Most terminals take it: kitty, WezTerm, Ghostty, foot, Alacritty, iTerm2
 (once allowed in its settings), Windows Terminal and xterm (with

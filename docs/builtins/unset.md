@@ -16,6 +16,6 @@ Remove variables or functions.
 Removing something that doesn't exist is not an error.
 
 `unset 'a[i]'` (quoted, since `[` is a glob character) makes element `i` of
-the array `a` empty, as in zsh; the array keeps its
-length. `unset 'a[@]'` removes the whole array. `unset 'h[key]'` removes a
+the array `a` empty, as in zsh; the array keeps its length. `unset 'a[@]'`
+(or `unset 'a[*]'`) removes the whole array. `unset 'h[key]'` removes a
 key of the associative array `h`.

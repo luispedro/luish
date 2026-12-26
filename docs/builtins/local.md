@@ -1,7 +1,7 @@
 # `local`
 
 ```text
-local [-aAilruUx] [+ilruUx] name[=value]... name=(value...)...
+local [-aAilpruUx] [+ilruUx] name[=value]... name=(value...)...
 local -
 ```
 

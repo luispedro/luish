@@ -27,7 +27,8 @@ format is used again. Missing arguments count as empty strings or zero.
 : A `%` sign.
 
 Flags (`-`, `+`, space, `#`, `0`), a width and a precision may come after
-the `%`, as in C; `*` takes them from the arguments.
+the `%`, as in C; `*` takes them from the arguments. Buffered output is
+capped at 64 MiB (status 1 on overflow).
 
 ```sh
 printf '%-10s|%5.2f\n' name 3.14159    # name      | 3.14

@@ -18,8 +18,8 @@ what was read).
 Unless `-r` is given, a backslash quotes the next character, and a
 backslash at the end of the line continues it on the next line.
 
-POSIX has only `-r` and `-p`, and `-p` only as in bash (zsh's `-p` reads
-from a coprocess). The other options are bash's, and `-A` is zsh's.
+POSIX has only `-r` (and `-d`). The other options are bash's (`-p` prompts
+as in bash; zsh's `-p` reads from a coprocess), and `-A` is zsh's.
 
 `-r`
 : Treat backslashes as ordinary characters.

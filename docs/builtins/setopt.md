@@ -36,9 +36,9 @@ the options that are off, in alphabetical order.
   (`setopt history.share`, `unsetopt history.ignore_space`,
   `setopt history.file='...'`); a setting with a value is left out if its
   variable isn't set. If `-p` is given more than once, the last one
-  counts. The groups are `cd`, `editor`, `expand`, `glob`, `highlight`,
-  `history`, `jobs`, `prompt`, `pushd`, `startup`, `syntax`, `terminal`
-  and `vars`.
+  counts. The groups are `auto_update`, `cd`, `editor`, `expand`, `glob`,
+  `highlight`, `history`, `jobs`, `prompt`, `pushd`, `startup`, `syntax`,
+  `terminal` and `vars`.
 
 luish's own options, all off by default except `jobs.check_running` and
 `jobs.hup` in interactive shells:
@@ -253,7 +253,7 @@ or `unsetopt` without arguments.
 
 Interactive shells also read these settings from
 `~/.config/luish/config.toml`, where each table under `options` is a
-group, as in `[options.history]`, a key directly under `options` is a
+group, as in `[options.history]`, and a key directly under `options` is a
 setting by its own name. Its `alias`, `bindkey` and `plugins` tables
 define aliases, key bindings and the plugins to load (see the user
 documentation).

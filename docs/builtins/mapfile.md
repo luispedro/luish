@@ -18,10 +18,10 @@ ordinary character. `readarray` is another name for it.
 : Remove the newline (or the delimiter of `-d`) from the end of each line.
 
 `-d delim`
-: End each line at the first character of `delim` instead of at a newline.
-  `-d ''` ends them at a NUL byte, as in
-  `mapfile -t -d '' files < <(find . -print0)`. Otherwise NUL bytes are
-  dropped.
+: End each line at the first byte of `delim` instead of at a newline.
+  `-d ''` ends them at a NUL byte (which is always removed, even without
+  `-t`), as in `mapfile -t -d '' files < <(find . -print0)`. Otherwise NUL
+  bytes are dropped.
 
 `-n count`
 : Read at most `count` lines (all of them if `count` is 0). The rest of the
@@ -45,8 +45,8 @@ ordinary character. `readarray` is another name for it.
 `-c quantum`
 : The number of lines between two calls of `callback` (5000 without it).
 
-The exit status is 0 unless an option or the name is invalid, or the array
-is read-only or an associative one.
+The exit status is 0 unless an option, the file descriptor of `-u` or the
+name is invalid, or the array is read-only or an associative one.
 
 Run it in the shell itself for the array to stay: in `cmd | mapfile lines`
 it is set in a subshell and lost (the line editor marks such a `mapfile`

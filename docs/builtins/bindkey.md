@@ -8,6 +8,9 @@ bindkey -e | -v
 
 Show or change the line editor's key bindings, as in zsh.
 
+`bindkey` is a built-in only in interactive shells (and their subshells).
+Anywhere, `__luish_internal bindkey` does the same.
+
 With no arguments, `bindkey` lists the bindings, one per line as
 `"KEY" widget`; with `-L`, as `bindkey` commands. With a key, it shows what
 the key is bound to, and with a key and a widget, it binds the key to the
@@ -62,6 +65,9 @@ history entry that starts with the text before the cursor),
 `quoted-insert`, `redisplay`, `send-break`, `transpose-chars`,
 `transpose-words`, `undefined-key` (do nothing), `undo`, `up-case-word`,
 `up-history`, `up-line-or-history`, `yank` and `yank-pop`.
+
+Plugins can also register custom line-editor widgets with `sh::widget`,
+which `bindkey` can bind to keys just like the built-in widgets.
 
 The word widgets take as words the letters and digits and the characters
 in `$WORDCHARS` (default: `*?_-.[]~=/&;!#$%^(){}<>`).
