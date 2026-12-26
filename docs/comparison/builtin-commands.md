@@ -10,7 +10,7 @@ or `zsh/system`), add more, and bash can load more with `enable -f`; those are n
 
 | | dash | bash | zsh | luish |
 |---|--:|--:|--:|--:|
-| Built-ins | 38 | 61 | 103 | 54, and 8 more in interactive shells |
+| Built-ins | 38 | 61 | 103 | 57, and 8 more in interactive shells |
 
 In the tables, ✓ marks a built-in, – its absence, *opt* one that needs an option turned on, and *i* a built-in that
 luish has only in interactive shells (and their subshells), so that scripts find the same commands as under dash;
@@ -24,7 +24,7 @@ assignments before one stay set; luish follows dash in both.
 | Built-in | dash | bash | zsh | luish | luish compared with bash and zsh |
 |---|:-:|:-:|:-:|:-:|---|
 | `:` | ✓ | ✓ | ✓ | ✓ | |
-| `.` | ✓ | ✓ | ✓ | ✓ | Further arguments are the positional parameters while the file runs, as in bash and zsh |
+| `.` | ✓ | ✓ | ✓ | ✓ | |
 | `break` | ✓ | ✓ | ✓ | ✓ | |
 | `continue` | ✓ | ✓ | ✓ | ✓ | |
 | `eval` | ✓ | ✓ | ✓ | ✓ | |
@@ -47,7 +47,7 @@ speed.
 
 | Built-in | dash | bash | zsh | luish | luish compared with bash and zsh |
 |---|:-:|:-:|:-:|:-:|---|
-| `[`, `test` | ✓ | ✓ | ✓ | ✓ | POSIX's operators, as dash; `-v NAME` only in `[[ ... ]]` |
+| `[`, `test` | ✓ | ✓ | ✓ | ✓ | POSIX's operators plus `==`, as in bash and zsh; `-v NAME` only in `[[ ... ]]` |
 | `alias` | ✓ | ✓ | ✓ | ✓ | zsh's options (`-g` and `-s` for global and suffix aliases, `-r`, `-m`, `-L`, `+`); no `-p` (bash) |
 | `bg` | ✓ | ✓ | ✓ | ✓ | |
 | `cd` | ✓ | ✓ | ✓ | ✓ | `-L`, `-P`, `-e`, `cd -`, `CDPATH`, and zsh's `auto_pushd`; no `cd OLD NEW` (zsh) |
@@ -62,7 +62,7 @@ speed.
 | `kill` | ✓ | ✓ | ✓ | ✓ | `-s`, `-SIGNAL`, `-l`, and jobs (`%1`) |
 | `printf` | ✓ | ✓ | ✓ | ✓ | `%b`; no `-v` or `%q` |
 | `pwd` | ✓ | ✓ | ✓ | ✓ | `-L`, `-P` |
-| `read` | ✓ | ✓ | ✓ | ✓ | `-r`, and bash's `-p`, `-d`, `-n`, `-N`, `-t`, `-u`, `-s`, `-e`, `-i`; arrays with `-a` (bash) or `-A` (zsh); no zsh's `-k`, `-q` |
+| `read` | ✓ | ✓ | ✓ | ✓ | `-r`, and bash's `-p`, `-d`, `-n`, `-N`, `-t`, `-u`, `-s`, `-e`, `-E`, `-i`; arrays with `-a` (bash) or `-A` (zsh); no zsh's `-k`, `-q` |
 | `type` | ✓ | ✓ | ✓ | ✓ | No options (bash's `-a`, `-t`, `-p`; zsh's `-a`, `-w` ...); names the plugin of a built-in that a plugin added |
 | `ulimit` | ✓ | ✓ | ✓ | ✓ | `-H`, `-S`, `-a` and dash's resource letters |
 | `umask` | ✓ | ✓ | ✓ | ✓ | `-S` |
@@ -77,7 +77,7 @@ Built-ins outside POSIX that luish has, mostly as zsh has them.
 
 | Built-in | dash | bash | zsh | luish | Notes |
 |---|:-:|:-:|:-:|:-:|---|
-| `bindkey` | – | – | ✓ | *i* | zsh's, for the emacs keymap and the widgets luish has; keys can also be named (`Up`, `Ctrl-Right`). No other keymaps (`-M`) and no user-defined widgets |
+| `bindkey` | – | – | ✓ | *i* | zsh's, for the emacs keymap and the widgets luish has; keys can also be named (`Up`, `Ctrl-Right`). No other keymaps (`-M`); plugins can add custom widgets (`sh::widget`) |
 | `builtin` | – | ✓ | ✓ | ✓ | |
 | `caller` | – | ✓ | – | ✓ | bash's |
 | `chdir` | ✓ | – | ✓ | ✓ | The same as `cd` |
@@ -92,7 +92,7 @@ Built-ins outside POSIX that luish has, mostly as zsh has them.
 | `print` | – | – | ✓ | *i* | zsh's, with its options except `-p` (no coprocesses) and `-S` |
 | `setopt`, `unsetopt` | – | – | ✓ | ✓ | zsh's names for the options luish has, and luish's grouped names (`history.share`) and `NAME=VALUE` settings |
 | `shopt` | – | ✓ | – | ✓ | bash's, setting luish's options that do the same (`glob.star` for `globstar`); the options luish lacks can't be set |
-| `source` | – | ✓ | ✓ | ✓ | As in zsh: a name without `/` is looked for in the current directory first |
+| `source` | – | ✓ | ✓ | ✓ | As in zsh: a name without `/` is looked for in the current directory first, and further arguments are the positional parameters while the file runs |
 | `vared` | – | – | ✓ | *i* | zsh's, without its widget options (`-i`, `-f`) and `-t` |
 
 ## Built-ins that luish lacks
@@ -117,7 +117,7 @@ Built-ins outside POSIX that luish has, mostly as zsh has them.
 
 | Built-in | What it does | In luish |
 |---|---|---|
-| `-` | Run a command as a login shell would (`argv[0]` with `-`) | None |
+| `-` | Run a command as a login shell would (`argv[0]` with `-`) | `(exec -l cmd)` |
 | `autoload` | Define a function to be loaded from `fpath` on first use | None: `.` the file in a startup file, which the [startup cache](../usage.md#cached-startup-files) makes cheap |
 | `bye` | Exit | `exit` |
 | `compadd`, `comparguments`, `compcall`, `compdescribe`, `compfiles`, `compgroups`, `compquote`, `compset`, `comptags`, `comptry`, `compvalues` | The completion system (compsys) | Completers in Rhai, from [plugins](../plugins.md) |
@@ -138,7 +138,7 @@ Built-ins outside POSIX that luish has, mostly as zsh has them.
 | `whence`, `where`, `which` | Describe or find commands | `type`, `command -v`, `command -V`. luish's own `where` shows where variables were set |
 | `zcompile` | Compile scripts | None needed for startup files: the [startup cache](../usage.md#cached-startup-files) saves their effect |
 | `zformat`, `zparseopts`, `zregexparse` | Formatting and parsing helpers | `printf`, `getopts`, `[[ =~ ]]` |
-| `zle` | Line editor widgets | `bindkey` binds keys to luish's widgets; no user-defined widgets |
+| `zle` | Line editor widgets | `bindkey` binds keys to luish's widgets and to custom plugin widgets (`sh::widget`) |
 | `zmodload` | Load modules | [Plugins](../plugins.md), with extensions in Rhai that can add commands |
 | `zstyle` | Style settings, mostly for completion | Settings in `config.toml` and `setopt NAME=VALUE` |
 

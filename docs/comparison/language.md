@@ -53,6 +53,7 @@ All four have POSIX's forms: `${x:-word}`, `${x:=word}`, `${x:?word}`, `${x:+wor
 | Holes: `a=(); a[5]=x; echo ${#a[@]}` | – | 1 | 5 | 6 | bash's arrays are sparse; zsh and luish fill the gap with empty elements |
 | Indices, `${!a[@]}` | – | ✓ | – | ✓ | |
 | Slices, `${a[@]:1:2}` | – | ✓ | ✓ | ✓ | |
+| Python-style slices, `"${a[1..3]}"` | – | – | – | ✓ | Half-open `[i..j]`; separate words even in double quotes |
 | zsh's ranges, `$a[2,3]` | – | – | ✓ | – | |
 | On each element, `${a[@]/x/y}`, `${a[@]#p}` | – | ✓ | ✓ | ✓ | |
 | `local a=(x y)`, `typeset -a` | – | ✓ | ✓ | ✓ | |

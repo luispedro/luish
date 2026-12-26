@@ -32,7 +32,7 @@ behind each claim here. Two further pages go into detail:
 | `$'...'` | No | Yes | Yes | Not yet |
 | Line editing | None (Debian's) | readline | zle | emacs keys as zsh's, with `bindkey`; vi mode |
 | Syntax highlighting, autosuggestions | No | No | With plugins | Built in |
-| Tab completion | No | With bash-completion | compsys, thousands of commands | About 230 commands, git, a menu, and bash-completion as a fallback |
+| Tab completion | No | With bash-completion | compsys, thousands of commands | About 230 commands (~270 more in luish-extra), git, Cobra/Click/nix, a narrowing grouped/coloured menu, and bash-completion as a fallback |
 | History shared between sessions | No | Partly | Yes | Yes, in zsh's file format |
 | Prompt `%` sequences | No | No (its own `\` escapes) | Yes | Most of zsh's, opt-in |
 | `**/` and glob qualifiers | No | `**` with `globstar` | Yes | Yes, opt-in |
@@ -100,7 +100,7 @@ emulation, sometimes bash).
 
 ## Interactive use
 
-luish is usable as a daily shell, and its author is moving to it from zsh. What it has:
+luish is usable as a daily shell, and its author uses it in place of zsh. What it has:
 
 - **Line editing** with zsh's emacs keys and widget names (`bindkey`), prefix search on Up and Down, `Alt-.`,
   `Ctrl-O`, `WORDCHARS`, and vi mode.
@@ -109,8 +109,9 @@ luish is usable as a daily shell, and its author is moving to it from zsh. What 
   sessions, with history expansion (`!!`, `!$`, `^old^new`) and `fc`.
 - **Prompts** with zsh's `%` sequences, also under long names (`%[fg:blue]%[dir]`), and a right prompt
   (`RPROMPT`).
-- **Tab completion** with a menu, from the standard `completion` plugin: about 230 commands (coreutils, git, ssh
-  hosts, package managers, cargo, npm, systemctl ...), and programs that complete themselves (Cobra programs such as
+- **Tab completion** with a narrowing, grouped and coloured menu, from the standard `completion` plugin: about 230
+  commands (coreutils, git, ssh hosts, package managers, cargo, npm, systemctl ...), about 270 more in `luish-extra`,
+  and programs that complete themselves (Cobra programs such as
   `gh`, `docker` and `kubectl`, Click programs, nix). bash-completion can serve as a fallback for the rest.
 - **zsh's conveniences**: `autocd`, `auto_pushd` and the directory stack, `CDPATH`, global and suffix aliases, `**/`,
   glob qualifiers (`vi *(.om[0])`), `print`, `setopt` with zsh's option names.
@@ -118,7 +119,7 @@ luish is usable as a daily shell, and its author is moving to it from zsh. What 
   jobs (`jobs -i`).
 
 Still missing compared with a full zsh setup: compsys's breadth of completions and its configuration (`zstyle`),
-grouped and coloured completion menus, user-defined widgets (`zle -N`), shell
+shell-function widgets (`zle -N`; plugins can register custom widgets in Rhai with `sh::widget`), shell
 functions as `precmd`/`preexec` hooks, and zsh's modules. Compared with bash, luish lacks readline's `inputrc`
 configuration and the extensions listed above. dash has no line editing in Debian and Ubuntu, so any of these is an
 improvement on it.
@@ -157,8 +158,7 @@ improvement on it.
 ## Where luish is going
 
 The current work is finishing the replacement of zsh: more completion (a generic bridge to programs' own completion
-and to `--help`) and typing to narrow the menu. After that comes a history with the directory, exit status and
-duration of each command.
+and to `--help`). After that comes a history with the directory, exit status and duration of each command.
 
 ```{toctree}
 :hidden:

@@ -51,7 +51,7 @@ instead.
 | A directory as a command | `not found` (status 127) | With `setopt cd.auto` (zsh's `autocd`, off by default), changes to it when read from standard input, as in zsh |
 | `bindkey` | Not a built-in (`not found`, status 127) | In interactive shells (and their subshells), as zsh's for its emacs keymap and the widgets luish has; `__luish_internal bindkey` anywhere. Unlike zsh: Up and Down are bound to `history-beginning-search-backward`/`-forward` by default (zsh: `up-line-or-history`), `-r` gives a key back to the line editor's own binding, vi mode can't be changed, and keys can be named (`Up`, `Ctrl-Right`, `'Ctrl-X Ctrl-E'`), so an argument such as `Up` is that key, not U and p (written `\Up` or `\125p`, as listings show it) |
 | `clipcopy` | Not a built-in (`not found`, status 127, or a program of that name) | In interactive shells (and their subshells): copies its input or a file to the clipboard through the terminal (OSC 52), as oh-my-zsh's `clipcopy` function does through `xclip` and the like; `__luish_internal clipcopy` anywhere |
-| `vared` | Not a built-in (`not found`, status 127, or a program of that name) | In interactive shells (and their subshells), as zsh's: edits a variable's value with the line editor (see `help vared`); `__luish_internal vared` anywhere. Unlike zsh: `-i` and `-f` (luish has no widgets of the user's own) and `-t` are not supported, `-M` takes only `emacs`, `viins` and `main`, and `-m` only `vicmd`; `-p` and `-r` expand `%` sequences whether or not `prompt.percent` is on; a read-only variable is refused before editing (zsh reports it after); Ctrl-D on an empty line without `-e` does nothing (zsh lists completions); Tab completes as in a command's argument (zsh's `compinit` completes according to the variable); subscripts count from 0 and aren't expanded (`vared 'a[i]'` and `vared "a[$i]"` work, `vared 'a[$i]'` doesn't), and keys come in the order they were added; a value that isn't valid UTF-8 can't be edited |
+| `vared` | Not a built-in (`not found`, status 127, or a program of that name) | In interactive shells (and their subshells), as zsh's: edits a variable's value with the line editor (see `help vared`); `__luish_internal vared` anywhere. Unlike zsh: `-i`, `-f` and `-t` are not supported, `-M` takes only `emacs`, `viins` and `main`, and `-m` only `vicmd`; `-p` and `-r` expand `%` sequences whether or not `prompt.percent` is on; a read-only variable is refused before editing (zsh reports it after); Ctrl-D on an empty line without `-e` does nothing (zsh lists completions); Tab completes as in a command's argument (zsh's `compinit` completes according to the variable); subscripts count from 0 and aren't expanded (`vared 'a[i]'` and `vared "a[$i]"` work, `vared 'a[$i]'` doesn't), and keys come in the order they were added; a value that isn't valid UTF-8 can't be edited |
 | `print` | Not a built-in (`not found`, status 127, or a program of that name) | In interactive shells (and their subshells), as zsh's, with its options but `-p` (luish has no coprocesses, so it always fails) and `-S`; `__luish_internal print` anywhere. `-P` expands `%` sequences whether or not `prompt.percent` is on (in zsh, it follows `PROMPT_PERCENT`, which is on unless zsh emulates sh). A bad or readonly name for `-v` is an error with status 1, where zsh exits a non-interactive shell. `-f` reports bad numbers as luish's `printf` does |
 | History file | None (Debian's dash has no line editor; upstream dash with libedit keeps the history in memory only) | In zsh's format, so the two shells can share a file (see [History](usage.md#history)). Unlike zsh: without `HISTFILE` the file is `$XDG_STATE_HOME/luish/history` (zsh saves nothing), `SAVEHIST` defaults to `HISTSIZE` (zsh: 0), `HISTFILE` and `HISTSIZE` set in the startup files take effect, a command equal to the previous one is never added (zsh's `hist_ignore_dups`, off there by default), and the elapsed time is always written as 0 |
 | History expansion, `!!` | None: `!` is an ordinary character | With `setopt history.expand` (off by default), in interactive shells, as in zsh and bash (see [History expansion](usage.md#history-expansion)). Where the two differ: as in bash, `!` before `"` and in `[!...]` isn't expanded (zsh's `!"` turns history expansion off for the rest of the line, so `echo "hi!"` has an unclosed quote there, and zsh expands `[!a]`); each line of a multi-line command is echoed as it is expanded (zsh echoes the whole command once complete); `!` isn't expanded in comments (zsh's is); `:h` without a `/`, and `:r` and `:e` without an extension, leave the text as it is (zsh's fail). As in zsh, a `!` alone before a designator (`!$`) is the event of the reference before it in the line (bash: the previous command); `!{...}` works (bash has no braces), and an empty `!{}` is an error (`event not found`; zsh leaves `!}`). Unlike both, an expansion of more than 1 MiB is an error (`expansion too long`), as `!#` doubles the line each time; a range keeps the text between its words (bash joins them with spaces); `!` before an operator is left as it is (`echo hi!;`, an error in bash). Unlike both, `!` isn't expanded in `$((...))`. Not supported: `histchars`, zsh's `:c`, `:l`, `:u` and `:G` modifiers, and bash's `histreedit` |
@@ -130,10 +130,13 @@ Scripts:
 - Commands, `$(...)`, `${...}` and `$((...))` can't be nested as deeply as in dash: with the usual 8 MB of stack,
   about 4000 levels of `( ... )` in a release build (dash: more than 10,000). Deeper nesting is an error, `nested too
   deeply`, as is recursion through `eval` or `.` that runs out of stack (see above).
+- `printf` buffers at most 64 MiB per invocation (`output too large`, status 1) so huge widths or precisions fail
+  cleanly instead of running out of memory.
 
 Interactive use:
 
-- History entries are stored as UTF-8, so invalid bytes in a command are replaced when it is recorded. They have no
+- History entries are stored as UTF-8, so invalid bytes in a command are replaced when it is recorded, and history file
+  reads are capped at 64 MiB. They have no
   elapsed time (written as 0, as zsh does with `share_history`), nor other metadata such as the directory or exit
   status, and `fc` can't show their times (zsh's `fc -d`, `-i`). Entries read from other shells are not marked as
   such (zsh's `set-local-history`). zsh's `hist_ignore_dups`, `append_history`, `extended_history` and
@@ -152,7 +155,7 @@ Interactive use:
   menu has no `LS_COLORS` colours by file type (only directories and executables) and no mouse. Completion doesn't
   know about `**/` or glob qualifiers.
 - Key bindings: only the emacs keymap can be changed (vi mode keeps the line editor's keys); there are no
-  user-defined widgets (`zle -N`), numeric arguments aren't given to luish's own widgets, and some word kills don't
+  shell-function widgets (`zle -N`), though plugins can register custom widgets in Rhai with `sh::widget`; numeric arguments aren't given to luish's own widgets, and some word kills don't
   go to the kill ring. After Ctrl-O the next line is filled with the entry, but the history position is the end of
   the history (zsh's is the entry).
 - Prompt expansion lacks zsh's `%_`, `%e`, `%I`, `%N`, `%x`, `%v`, the `l`, `S`, `_`, `e` and `v` conditions, and
@@ -167,8 +170,10 @@ Interactive use:
   [Cached startup files](usage.md#cached-startup-files).
 - Shell functions named `chpwd`, `precmd`, `preexec`, `periodic` or `zshexit` are not hooks, nor are the
   `*_functions` arrays: extensions register hooks instead (see [](extensions.md)).
-- Extensions' hooks have no time limit (only completers do), so a slow `precmd` or prompt hook, or
-  `prompt-vars.lsh`, delays the prompt. Completers can't be interrupted with Ctrl-C, only by their time limit.
+- Interactive Rhai hooks (`chpwd`, `precmd`, `preexec`, `prompt-vars`, `prompt-rewrite`), completers and custom widgets
+  have a 2-second time limit, and Rhai extensions are aborted if RSS grows by more than 512 MiB; `post-rc`, `exit`,
+  `command-not-found` and shell `prompt-vars.lsh` files have no time limit. Completers can't be interrupted with
+  Ctrl-C, only by their time limit.
 
 The static musl build (see [](installation.md)) differs from the usual build, which uses glibc as dash does:
 
