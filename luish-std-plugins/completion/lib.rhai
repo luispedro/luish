@@ -94,7 +94,7 @@ fn candidate(o, name, sd, strict) {
     let long = name.starts_with("--") || sd;
     if long && o.optional {
         #{value: name, desc: o.desc, suffix: ""}
-    } else if o.arg && ((name.starts_with("--") && !strict) || ((sd || strict) && o.eq)) {
+    } else if o.arg && ((name.starts_with("--") && !strict) || ((sd || strict || name.len() > 2) && o.eq)) {
         #{value: name + "=", desc: o.desc, suffix: ""}
     } else {
         #{value: name, desc: o.desc}
@@ -523,10 +523,14 @@ fn complete(spec, words, i) {
         if !cur.starts_with("--") && !sd {
             let eq = cur.index_of("=");
             if !(eq > 2 && option(t, cur.sub_string(0, eq)) != ()) {
-                return if cur.len() <= 2 || option(t, cur) != () {
+                if cur.len() <= 2 || option(t, cur) != () {
+                    return options(t, cur, sd, strict);
+                }
+                let b = bundle(spec, t, line, cur, ctx);
+                return if type_of(b) == "array" && b.is_empty() {
                     options(t, cur, sd, strict)
                 } else {
-                    bundle(spec, t, line, cur, ctx)
+                    b
                 };
             }
         }

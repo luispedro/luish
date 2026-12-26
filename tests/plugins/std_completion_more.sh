@@ -297,3 +297,6 @@ esac'
 c 'openssl x5'
 c 'openssl x509 -in'
 c 'openssl x509 -in n'
+
+echo "=== single-dash multi-letter =value options"
+c 'cmake -We'

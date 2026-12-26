@@ -587,3 +587,7 @@ status 0
 --- openssl x509 -in n
 notes.txt 
 status 0
+=== single-dash multi-letter =value options
+--- cmake -We
+-Werror=	make developer warnings errors
+status 0
