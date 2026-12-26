@@ -3378,4 +3378,18 @@ fn remote_sigterm_restores_termios() {
     // The signal handler must have restored cooked modes before dying.
     sh.wait_for_lflag(libc::ICANON, true);
     sh.wait_for_lflag(libc::ECHO, true);
+
+    // Also when SIGTERM arrives while waiting at the prompt (rustyline raw mode).
+    let mut sh = Pty::spawn_remote("remote-sigterm-prompt", "vt100");
+    sh.expect("$ ");
+    sh.wait_for_lflag(libc::ICANON, false);
+    // SAFETY: sending SIGTERM to the test's own client child process.
+    unsafe { libc::kill(sh.pid, libc::SIGTERM) };
+    let status = sh.wait_raw_status();
+    assert!(
+        libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGTERM,
+        "{status:#x}"
+    );
+    sh.wait_for_lflag(libc::ICANON, true);
+    sh.wait_for_lflag(libc::ECHO, true);
 }

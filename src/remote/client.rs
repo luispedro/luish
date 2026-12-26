@@ -745,6 +745,8 @@ impl Client {
             Action::Suspend => {
                 if !editing {
                     self.cooked();
+                } else {
+                    RAW_ACTIVE.store(false, Ordering::Release);
                 }
                 // Only the client stops: ssh keeps the connection.
                 // SAFETY: plain raise.
@@ -752,6 +754,8 @@ impl Client {
                 RESIZED.store(true, Ordering::Relaxed);
                 if !editing {
                     self.raw();
+                } else if self.saved.is_some() {
+                    RAW_ACTIVE.store(true, Ordering::Release);
                 }
             }
             Action::Help => {
@@ -803,7 +807,12 @@ impl Client {
                     let keys = sent[from as usize..].iter();
                     keys.map(|&c| if c == b'\r' && icrnl { b'\n' } else { c }).collect()
                 };
-                // (The terminal is in its own modes, to exit with.)
+                // (The terminal is in its own modes, to exit with. Mark raw
+                // active while `client_line` runs because rustyline puts fd 0
+                // back into raw mode while editing at the prompt.)
+                if self.saved.is_some() {
+                    RAW_ACTIVE.store(true, Ordering::Release);
+                }
                 let reply = editor::client_line(&data, unsent, held, |a| self.escape(a, true))
                     .unwrap_or_else(|| fail("the server sent a request this client can't read"));
                 sent.fill(0);
@@ -852,18 +861,18 @@ impl Client {
     /// Passes everything through, as ssh does with a pty.
     fn raw(&self) {
         if let Some(mut t) = self.saved {
+            RAW_ACTIVE.store(true, Ordering::Release);
             // SAFETY: a valid termios.
             unsafe { libc::cfmakeraw(&mut t) };
             sys::tcsetattr(0, &t);
-            RAW_ACTIVE.store(true, Ordering::Release);
         }
     }
 
     fn cooked(&self) {
-        RAW_ACTIVE.store(false, Ordering::Release);
         if let Some(t) = &self.saved {
             sys::tcsetattr(0, t);
         }
+        RAW_ACTIVE.store(false, Ordering::Release);
     }
 
     /// Ends with the shell's status, or else as the transport ended.
