@@ -36,3 +36,5 @@ status 2
   in function f (1000 times)
 3: nested too deeply
 3
+--- small stack limit still runs shallow commands
+ok

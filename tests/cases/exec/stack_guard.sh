@@ -37,3 +37,7 @@ echo '. ./self.sh' > self.sh
         'g() { [ "$1" -lt 900 ] || return 3; g $(($1 + 1)); }' 'g 1; echo $?' |
         PS1= PS2= $SH -i 2>&1 | sed 's/^[^:]*: //' | grep -v 'job control'
 )
+(
+    echo '--- small stack limit still runs shallow commands'
+    $SH -c 'ulimit -s 256; echo ok'
+)

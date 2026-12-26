@@ -50,7 +50,9 @@ pub fn ok() -> bool {
     let marker = 0u8;
     let here = std::ptr::addr_of!(marker) as usize;
     let used = BASE.load(Ordering::Relaxed).saturating_sub(here);
-    used.saturating_add(MARGIN) < LIMIT.load(Ordering::Relaxed)
+    let limit = LIMIT.load(Ordering::Relaxed);
+    let margin = MARGIN.min(limit / 2);
+    used.saturating_add(margin) < limit
 }
 
 /// The stack's size limit (`ulimit -s`).
