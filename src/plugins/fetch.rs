@@ -486,7 +486,7 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
     if !to_path(&readme).exists() {
         let _ = std::fs::write(to_path(&readme), DATA_README);
     }
-    let tar = [tmp.as_slice(), b"/.archive.tar"].concat();
+    let tar = [tmp.as_slice(), b".tar"].concat();
     let r = git_bytes(
         sh,
         &dir,
@@ -507,14 +507,17 @@ pub fn extract(sh: &mut Shell, data: &[u8], url: &str, at: &GitRef, commit: &str
         }
     })
     .and_then(|_| {
-        let _ = std::fs::remove_file(to_path(&tar));
         check_symlinks(&tmp).map_err(|bad| format!("{commit} of {url}: symlink outside repository: {bad}"))?;
         // Another shell may have got there first, which is as good.
         match std::fs::rename(to_path(&tmp), to_path(&dest)) {
-            Err(_) if sys::is_dir(&dest) => Ok(()),
+            Err(_) if sys::is_dir(&dest) => {
+                let _ = std::fs::remove_dir_all(to_path(&tmp));
+                Ok(())
+            }
             r => r.map_err(|e| format!("cannot create {}: {e}", show(&dest))),
         }
     });
+    let _ = std::fs::remove_file(to_path(&tar));
     if r.is_err() {
         let _ = std::fs::remove_dir_all(to_path(&tmp));
     }
