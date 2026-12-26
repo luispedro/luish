@@ -269,9 +269,14 @@ impl FileState {
         }
         let split = all.iter().position(|r| r.end > from).unwrap_or(all.len());
         self.count = all.len();
-        self.seen(&data, 0, &all);
-        // Trailing blank lines are omitted from `all`, so advance offset past them.
-        self.offset = self.offset.max(data.len() as u64);
+        if all.is_empty() {
+            self.last.clear();
+        } else {
+            self.seen(&data, 0, &all);
+        }
+        // Trailing blank lines are omitted from `all`, so record the actual
+        // file length (also shrinking `offset` if the file was truncated).
+        self.offset = data.len() as u64;
         // Entries before `from` were seen already.
         all.into_iter().skip(split).collect()
     }
@@ -479,6 +484,19 @@ mod tests {
         let data = std::fs::read(&real).unwrap();
         let recs = parse(&data, true, false);
         assert_eq!(texts(&recs), ["second"]);
+
+        // Truncating the history file to empty resets offset and last so
+        // subsequent shared appends are picked up cleanly.
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&link).unwrap();
+        f.set_len(0).unwrap();
+        assert!(st.new_records(&f).is_empty());
+        assert!(!st.changed());
+        let mut third = Vec::new();
+        format("third", 200, 0, &mut third);
+        std::fs::write(&real, &third).unwrap();
+        assert!(st.changed());
+        let f2 = std::fs::File::open(&link).unwrap();
+        assert_eq!(texts(&st.new_records(&f2)), ["third"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
