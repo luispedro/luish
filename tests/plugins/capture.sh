@@ -55,6 +55,19 @@ let r = sh::capture(["sh", "-c", "echo partial; sleep 30"], #{timeout: 0.15});
 print(`timeout: ${r.status} [${r.out}]`);
 let r = sh::capture(["sh", "-c", "echo fast"], #{timeout: 5});
 print(`timeout fast: ${r.status} [${r.out}]`);
+// cwd and stdin options.
+let before = sh::cwd();
+let r = sh::capture(["pwd"], #{cwd: "bin"});
+print(`opts cwd: ${r.status} ${r.out.ends_with("/bin")} ${sh::cwd() == before}`);
+let r = sh::capture(["cat"], #{stdin: "line1\nline2\n"});
+print(`opts stdin: ${r.status} [${r.out}]`);
+// Large stdin (> pipe buffer) works without deadlocking.
+let big = "";
+for i in 0..1000 { big += "01234567890123456789012345678901234567890123456789012345678901234567890123456789\n"; }
+let r = sh::capture(["wc", "-c"], #{stdin: big});
+let trimmed = r.out;
+trimmed.trim();
+print(`opts big stdin: ${r.status} ${trimmed == `${big.len()}`}`);
 for bad in [
     || sh::capture(["true"], #{unknown: 1}),
     || sh::capture(["true"], #{stderr: 1}),
@@ -64,6 +77,10 @@ for bad in [
     || sh::capture(["true"], #{env: "bad"}),
     || sh::capture(["true"], #{env: #{A: 1}}),
     || sh::capture(["true"], #{env: #{"A=B": "1"}}),
+    || sh::capture(["true"], #{cwd: 1}),
+    || sh::capture(["true"], #{cwd: ""}),
+    || sh::capture(["true"], #{cwd: "no-such-dir"}),
+    || sh::capture(["true"], #{stdin: 1}),
 ] {
     try { bad.call(); } catch (e) { print(e); }
 }

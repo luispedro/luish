@@ -35,6 +35,16 @@ show(sh::capture_cached(60, envcmd, #{env: #{V: "b"}}));
 show(sh::capture_cached(60, envcmd, #{env: #{V: "a"}}));
 let r = sh::capture_cached(60, ["sh", "-c", "sleep 30"], #{timeout: 0.1});
 print(`cached timeout: ${r.status}`);
+// cwd is part of the cache key and shares the key with cd; stdin is part of the cache key.
+show(sh::capture_cached(60, count, #{cwd: "sub"}));
+show(sh::capture_cached(60, count, #{cwd: "sub"}));
+sh::run("cd sub");
+show(sh::capture_cached(60, count));
+sh::run("cd ..");
+let incmd = ["sh", "-c", "echo >> \"$HOME/runs\"; printf '%s:%s' \"$(wc -l < \"$HOME/runs\" | tr -d ' ')\" \"$(cat)\""];
+show(sh::capture_cached(60, incmd, #{stdin: "one"}));
+show(sh::capture_cached(60, incmd, #{stdin: "one"}));
+show(sh::capture_cached(60, incmd, #{stdin: "two"}));
 for bad in [|| sh::capture_cached(-1, ["true"]), || sh::capture_cached(1, []), || sh::capture_cached(1, [1]),
             || sh::capture_cached(1, ["true"], "bogus"), || sh::capture_cached(1, ["true"], #{timeout: -2})] {
     try { bad.call(); } catch (e) { print(e); }

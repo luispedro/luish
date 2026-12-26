@@ -17,6 +17,12 @@ missing: 127 true
 0 [10:b] -
 0 [9:a] -
 cached timeout: 124
+0 [11] -
+0 [11] -
+0 [11] -
+0 [12:one] -
+0 [12:one] -
+0 [13:two] -
 capture_cached: the time to keep the output is negative: -1
 capture_cached: the array is empty (it holds the program and its arguments)
 capture_cached: the array must hold strings

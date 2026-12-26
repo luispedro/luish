@@ -518,6 +518,8 @@ struct CaptureOpts {
     stderr: super::Stderr,
     timeout: Option<Duration>,
     env: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    cwd: Option<Vec<u8>>,
+    stdin: Option<Vec<u8>>,
 }
 
 impl Default for CaptureOpts {
@@ -526,6 +528,8 @@ impl Default for CaptureOpts {
             stderr: super::Stderr::Discard,
             timeout: None,
             env: Vec::new(),
+            cwd: None,
+            stdin: None,
         }
     }
 }
@@ -598,6 +602,28 @@ fn parse_capture_opts(name: &str, map: rhai::Map) -> RhaiResult<CaptureOpts> {
                     opts.env.sort_by(|a, b| a.0.cmp(&b.0));
                 }
             }
+            "cwd" => {
+                if v.is_unit() {
+                    opts.cwd = None;
+                } else if let Ok(s) = v.into_immutable_string() {
+                    let dir = to_shell(&s)?;
+                    if dir.is_empty() {
+                        return error(format!("{name}: cwd must be a non-empty string"));
+                    }
+                    opts.cwd = Some(dir);
+                } else {
+                    return error(format!("{name}: cwd must be a string"));
+                }
+            }
+            "stdin" => {
+                if v.is_unit() {
+                    opts.stdin = None;
+                } else if let Ok(s) = v.into_immutable_string() {
+                    opts.stdin = Some(to_bytes(&s));
+                } else {
+                    return error(format!("{name}: stdin must be a string"));
+                }
+            }
             other => return error(format!(r#"{name}: unknown option "{other}""#)),
         }
     }
@@ -632,23 +658,28 @@ fn env_refs(env: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<(&[u8], Option<&[u8]>)> {
 fn capture(argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<rhai::Map> {
     let words = capture_argv_words("capture", argv)?;
     let env = env_refs(&opts.env);
-    with_shell(
-        |sh| match super::capture_argv_opts(sh, &words, &env, opts.stderr, opts.timeout) {
-            Ok((status, out, err)) => Ok(captured(
-                status,
-                out,
-                (opts.stderr == super::Stderr::Return).then_some(err),
-            )),
-            Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
-            Err(e) => error(format!("capture: {e}")),
-        },
-    )
+    let spec = super::CaptureSpec {
+        env: &env,
+        stderr: opts.stderr,
+        timeout: opts.timeout,
+        cwd: opts.cwd.as_deref(),
+        stdin: opts.stdin.as_deref(),
+    };
+    with_shell(|sh| match super::capture_argv_opts(sh, &words, spec) {
+        Ok((status, out, err)) => Ok(captured(
+            status,
+            out,
+            (opts.stderr == super::Stderr::Return).then_some(err),
+        )),
+        Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
+        Err(e) => error(format!("capture: {e}")),
+    })
 }
 
 /// `sh::capture_cached(ttl, argv, opts)`: what `sh::capture` returns,
-/// from the run of the same program, arguments and `env` overrides in the
-/// same directory and with the same `PATH` up to `ttl` seconds ago if there
-/// was one (`capture_cache.rs`).
+/// from the run of the same program, arguments, `env` overrides and `stdin`
+/// in the same directory and with the same `PATH` up to `ttl` seconds ago if
+/// there was one (`capture_cache.rs`).
 fn capture_cached(ttl: i64, argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<rhai::Map> {
     if ttl < 0 {
         return error(format!(
@@ -661,25 +692,46 @@ fn capture_cached(ttl: i64, argv: rhai::Array, opts: CaptureOpts) -> RhaiResult<
     with_shell(|sh| {
         if ttl == 0 {
             let env = env_refs(&opts.env);
-            return match super::capture_argv_opts(sh, &words, &env, mode, opts.timeout) {
+            let spec = super::CaptureSpec {
+                env: &env,
+                stderr: mode,
+                timeout: opts.timeout,
+                cwd: opts.cwd.as_deref(),
+                stdin: opts.stdin.as_deref(),
+            };
+            return match super::capture_argv_opts(sh, &words, spec) {
                 Ok((status, out, err)) => Ok(result(status, out, err)),
                 Err(why @ (TIMEOUT | INTERRUPTED)) => stop_err(why),
                 Err(e) => error(format!("capture_cached: {e}")),
             };
         }
         let host = host(sh)?;
+        let base_dir = sh.curdir.clone().or_else(sys::getcwd).unwrap_or_default();
+        let dir = match &opts.cwd {
+            Some(c) if c.starts_with(b"/") => crate::builtins::cd::canonicalize(c),
+            Some(c) => crate::builtins::cd::canonicalize(&[base_dir.as_slice(), b"/", c.as_slice()].concat()),
+            None => base_dir,
+        };
         let key = capture_cache::Key {
             argv: words,
             env: opts.env,
+            stdin: opts.stdin,
             stderr: mode as u8,
-            dir: sh.curdir.clone().or_else(sys::getcwd).unwrap_or_default(),
+            dir,
             path: sh.get_var(b"PATH").unwrap_or_default(),
         };
         if let Some(e) = host.captures.borrow().get(&key, Instant::now()) {
             return Ok(result(e.status, e.out.clone(), e.err.clone()));
         }
         let env = env_refs(&key.env);
-        match super::capture_argv_opts(sh, &key.argv, &env, mode, opts.timeout) {
+        let spec = super::CaptureSpec {
+            env: &env,
+            stderr: mode,
+            timeout: opts.timeout,
+            cwd: opts.cwd.as_deref(),
+            stdin: key.stdin.as_deref(),
+        };
+        match super::capture_argv_opts(sh, &key.argv, spec) {
             Ok((status, out, err)) => {
                 let r = result(status, out.clone(), err.clone());
                 host.captures
@@ -2256,9 +2308,13 @@ mod tests {
                 b"-c".to_vec(),
                 b"exec >/dev/null 2>&1; sleep 30".to_vec(),
             ],
-            &[],
-            super::super::Stderr::Discard,
-            Some(Duration::from_millis(100)),
+            super::super::CaptureSpec {
+                env: &[],
+                stderr: super::super::Stderr::Discard,
+                timeout: Some(Duration::from_millis(100)),
+                cwd: None,
+                stdin: None,
+            },
         )
         .unwrap();
         assert_eq!(status, super::super::TIMEOUT_STATUS);
@@ -2268,9 +2324,13 @@ mod tests {
         let res = super::super::capture_argv_opts(
             &mut sh,
             &[b"sleep".to_vec(), b"30".to_vec()],
-            &[],
-            super::super::Stderr::Discard,
-            Some(Duration::from_secs(10)),
+            super::super::CaptureSpec {
+                env: &[],
+                stderr: super::super::Stderr::Discard,
+                timeout: Some(Duration::from_secs(10)),
+                cwd: None,
+                stdin: None,
+            },
         );
         assert_eq!(res, Err(TIMEOUT));
     }

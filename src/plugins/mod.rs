@@ -1125,9 +1125,51 @@ enum Stderr {
 const TIMEOUT_STATUS: i32 = 124;
 
 #[cfg(feature = "plugins")]
+struct CaptureSpec<'a> {
+    env: &'a [(&'a [u8], Option<&'a [u8]>)],
+    stderr: Stderr,
+    timeout: Option<std::time::Duration>,
+    cwd: Option<&'a [u8]>,
+    stdin: Option<&'a [u8]>,
+}
+
+#[cfg(feature = "plugins")]
+/// Writes `data` to an anonymous close-on-exec file descriptor (memfd,
+/// falling back to an unlinked temp file) rewound to offset 0, so a child
+/// can read arbitrarily large stdin without pipe deadlocks.
+fn stdin_fd(data: &[u8]) -> Result<i32, &'static str> {
+    use crate::sys;
+    let fd = match sys::memfd() {
+        Ok(fd) => fd,
+        Err(_) => {
+            let Ok((fd, path)) = sys::mkstemp(b"/tmp/luish-stdin-") else {
+                return Err("cannot create stdin buffer");
+            };
+            sys::unlink(&path);
+            fd
+        }
+    };
+    if !sys::write_all(fd, data) || sys::lseek(fd, 0, libc::SEEK_SET).is_err() {
+        sys::close(fd);
+        return Err("cannot prepare stdin");
+    }
+    Ok(fd)
+}
+
+#[cfg(feature = "plugins")]
 #[cfg_attr(not(test), allow(dead_code))]
 fn capture_argv(sh: &mut Shell, argv: &[Vec<u8>], stderr: Stderr) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
-    capture_argv_opts(sh, argv, &[], stderr, None)
+    capture_argv_opts(
+        sh,
+        argv,
+        CaptureSpec {
+            env: &[],
+            stderr,
+            timeout: None,
+            cwd: None,
+            stdin: None,
+        },
+    )
 }
 
 #[cfg(feature = "plugins")]
@@ -1138,18 +1180,38 @@ fn capture_argv_env(
     stderr: Stderr,
 ) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
     let env: Vec<(&[u8], Option<&[u8]>)> = extra_env.iter().map(|&(k, v)| (k, Some(v))).collect();
-    capture_argv_opts(sh, argv, &env, stderr, None)
+    capture_argv_opts(
+        sh,
+        argv,
+        CaptureSpec {
+            env: &env,
+            stderr,
+            timeout: None,
+            cwd: None,
+            stdin: None,
+        },
+    )
 }
 
 #[cfg(feature = "plugins")]
 fn capture_argv_opts(
     sh: &mut Shell,
     argv: &[Vec<u8>],
-    extra_env: &[(&[u8], Option<&[u8]>)],
-    stderr: Stderr,
-    timeout: Option<std::time::Duration>,
+    spec: CaptureSpec<'_>,
 ) -> Result<(i32, Vec<u8>, Vec<u8>), &'static str> {
     use crate::sys;
+    let CaptureSpec {
+        env: extra_env,
+        stderr,
+        timeout,
+        cwd,
+        stdin,
+    } = spec;
+    if let Some(dir) = cwd
+        && (!sys::is_dir(dir) || !sys::access(dir, libc::X_OK))
+    {
+        return Err("cannot change directory");
+    }
     let outer = rhai::deadline();
     let call_deadline = timeout.map(|d| std::time::Instant::now() + d);
     let effective = match (outer, call_deadline) {
@@ -1157,13 +1219,23 @@ fn capture_argv_opts(
         (o, c) => o.or(c),
     };
     let own_pgrp = effective.is_some();
+    let in_fd = match stdin {
+        Some(data) => Some(stdin_fd(data)?),
+        None => None,
+    };
     let Ok((r, w)) = sys::pipe() else {
+        if let Some(fd) = in_fd {
+            sys::close(fd);
+        }
         return Err("cannot create a pipe");
     };
     let err_pipe = match stderr {
         Stderr::Return => match sys::pipe() {
             Ok(p) => Some(p),
             Err(_) => {
+                if let Some(fd) = in_fd {
+                    sys::close(fd);
+                }
                 sys::close(r);
                 sys::close(w);
                 return Err("cannot create a pipe");
@@ -1174,6 +1246,9 @@ fn capture_argv_opts(
     let pid = match sh.fork_or_error() {
         Ok(pid) => pid,
         Err(_) => {
+            if let Some(fd) = in_fd {
+                sys::close(fd);
+            }
             for fd in [Some((r, w)), err_pipe].into_iter().flatten().flat_map(|(a, b)| [a, b]) {
                 sys::close(fd);
             }
@@ -1185,9 +1260,21 @@ fn capture_argv_opts(
         if own_pgrp {
             let _ = sys::setpgid(0, 0);
         }
+        if let Some(dir) = cwd
+            && sys::chdir(dir).is_err()
+        {
+            sys::exit(126);
+        }
         sys::close(r);
-        if let Ok(fd) = sys::open(b"/dev/null", libc::O_RDONLY, 0) {
-            let _ = sys::dup_to_stdio(fd, 0);
+        match in_fd {
+            Some(fd) => {
+                let _ = sys::dup_to_stdio(fd, 0);
+            }
+            None => {
+                if let Ok(fd) = sys::open(b"/dev/null", libc::O_RDONLY, 0) {
+                    let _ = sys::dup_to_stdio(fd, 0);
+                }
+            }
         }
         let _ = sys::dup_to_stdio(w, 1);
         match (stderr, err_pipe) {
@@ -1237,6 +1324,9 @@ fn capture_argv_opts(
     }
     if own_pgrp {
         let _ = sys::setpgid(pid, pid);
+    }
+    if let Some(fd) = in_fd {
+        sys::close(fd);
     }
     sys::close(w);
     let mut fds = vec![r];

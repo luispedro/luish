@@ -24,6 +24,8 @@ pub struct Key {
     pub argv: Vec<Vec<u8>>,
     /// Environment overrides (`Some` sets, `None` unsets), sorted by name.
     pub env: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    /// Optional standard input passed to the child.
+    pub stdin: Option<Vec<u8>>,
     /// Where standard error goes (`super::Stderr`).
     pub stderr: u8,
     pub dir: Vec<u8>,
@@ -38,6 +40,7 @@ impl Key {
                 .iter()
                 .map(|(k, v)| k.len() + v.as_ref().map_or(0, Vec::len))
                 .sum::<usize>()
+            + self.stdin.as_ref().map_or(0, Vec::len)
             + self.dir.len()
             + self.path.len()
     }
@@ -180,6 +183,7 @@ mod tests {
         Key {
             argv: argv.iter().map(|w| w.as_bytes().to_vec()).collect(),
             env: Vec::new(),
+            stdin: None,
             stderr: 0,
             dir: b"/home".to_vec(),
             path: b"/bin".to_vec(),
@@ -207,6 +211,11 @@ mod tests {
         c.insert(with_env.clone(), 10, 0, b"wide".to_vec(), Vec::new(), t);
         assert_eq!(c.get(&with_env, t).unwrap().out, b"wide");
         assert_eq!(c.get(&key(&["a"]), t).unwrap().out, b"out");
+        let mut with_stdin = key(&["a"]);
+        with_stdin.stdin = Some(b"hello".to_vec());
+        assert!(c.get(&with_stdin, t).is_none());
+        c.insert(with_stdin.clone(), 10, 0, b"in".to_vec(), Vec::new(), t);
+        assert_eq!(c.get(&with_stdin, t).unwrap().out, b"in");
         // At most MAX_TTL; 0 isn't kept.
         c.insert(key(&["long"]), 100_000, 0, Vec::new(), Vec::new(), t);
         assert!(c.get(&key(&["long"]), t + secs(MAX_TTL - 1)).is_some());

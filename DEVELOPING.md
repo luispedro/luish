@@ -1469,14 +1469,16 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   terminal); standard error is discarded, inherited, merged (`2>&1`) or read through a second pipe, the two read
   together with `poll` (`read_pipes_until`) so that a program filling one doesn't block. The optional second argument
   may be a stderr mode string or an options map (`stderr`, `env` — a map of strings to set or `()` to unset, including
-  `PATH` lookup via `alt_path` — and `timeout` in seconds). When `timeout` (or a hook/completer deadline) is active,
+  `PATH` lookup via `alt_path` — `timeout` in seconds, `cwd` — validated before fork and applied with `chdir` in the
+  child — and `stdin`, written to a rewound `memfd` or unlinked temp file so large inputs never deadlock on pipes). When
+  `timeout` (or a hook/completer deadline) is active,
   the child runs in its own process group (`setpgid(0, 0)`) and both pipe reads and child exit (`wait_child_until`)
   are bounded; on per-call timeout expiry the process group is terminated and status `124` is returned (while an
   outer hook/completer deadline still aborts the extension with `TIMEOUT`). Shell code goes through `sh::capture_sh`;
   a string given to `sh::capture` is an error that names it. Tests: `tests/plugins/capture.sh`, unit tests in `rhai.rs`.
 - **`sh::capture_cached`** is `sh::capture` with a cache in memory (`plugins/capture_cache.rs`, on the `Host`; an
-  empty `HashMap`, so nothing until it is used), keyed on the arguments, sorted `env` overrides, where standard error
-  goes, the current directory (`curdir`) and `PATH`. Nothing is promised, so that the cache can drop entries at will:
+  empty `HashMap`, so nothing until it is used), keyed on the arguments, sorted `env` overrides, optional `stdin`, where
+  standard error goes, the effective directory (`cwd` canonicalized against `curdir`, or `curdir`) and `PATH`. Nothing is promised, so that the cache can drop entries at will:
   an entry is kept for `ttl` seconds (clamped to 300), a failure for 3 s times the failures in a row (a failure is kept
   for its time again after it expires, so that one soon after continues the run). Expired entries go when one is added,
   and the oldest beyond 32 MiB or 4096 entries. `preexec` (interactive only) drops the entries with an argument whose
