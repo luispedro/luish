@@ -686,7 +686,19 @@ fn complete(kind, cur, words, ctx) {
     if colon > 0 {
         let m = kind.sub_string(0, colon);
         import m as specs;
-        return specs::kind(kind.sub_string(colon + 1), cur, words, ctx);
+        let name = kind.sub_string(colon + 1);
+        try {
+            return specs::kind(name, cur, words, ctx);
+        } catch (err) {
+            // Fall back to the pre-0.9 3-argument `kind(name, cur, words)` signature.
+            if type_of(err) == "map"
+                && err.error == "ErrorFunctionNotFound"
+                && (err.function ?? "").starts_with("specs::kind (")
+            {
+                return specs::kind(name, cur, words);
+            }
+            throw err;
+        }
     }
     switch kind {
         "files" => (),

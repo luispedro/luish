@@ -32,6 +32,9 @@ data/
 --- seqfmt 
 fasta 	sequences
 sam 	alignments
+--- seqlegacy 
+legacy-fa 
+legacy-sam 
 --- seqhelp -
 --level=	how much
 -n 	how many

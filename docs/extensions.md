@@ -809,7 +809,8 @@ the user gives the source; a
 value, without an option before it) of the command line `words` (which starts with the command even in a
 subcommand), with `ctx` holding the engine's parsed scan of the words before the cursor (`ctx.args`, the current
 command or subcommand's positional words; `ctx.given`, all option names given including parent options; and
-`ctx.opt_values`, a map from option name to arrays of values given). It returns what a completer returns: candidates, a
+`ctx.opt_values`, a map from option name to arrays of values given). Modules defining the older 3-argument
+`MODULE::kind(NAME, cur, words)` signature continue to work as a fallback. It returns what a completer returns: candidates, a
 map with a `prefix`, or `()` for filenames.
 `MODULE::sub_spec(NAME, SUBCOMMAND)` returns the spec of a subcommand, or `()`. A module can use its own functions
 and import its neighbours in these functions, as anywhere else.

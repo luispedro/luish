@@ -26,6 +26,11 @@ sh::completer("seqfmt", |words, i| {
     import "@std/completion/lib" as lib;
     lib::complete(#{args: [kinds + ":formats"]}, words, i)
 });
+let legacy = sh::plugin_dir() + "/legacy_kinds";
+sh::completer("seqlegacy", |words, i| {
+    import "@std/completion/lib" as lib;
+    lib::complete(#{args: [legacy + ":formats"]}, words, i)
+});
 X
 cat > "$B/specs/seqtool.rhai" <<'X'
 fn spec() {
@@ -95,6 +100,12 @@ fn kind(name, cur, words, ctx) {
 }
 X
 echo 'fn all() { [#{value: "fasta", desc: "sequences"}, #{value: "sam", desc: "alignments"}] }' > "$B/formats.rhai"
+cat > "$B/legacy_kinds.rhai" <<'X'
+// Pre-0.9 3-argument kind(name, cur, words) signature.
+fn kind(name, cur, words) {
+    if name == "formats" { ["legacy-fa", "legacy-sam"] } else { [] }
+}
+X
 touch data/genome.fa data/reads.fastq data/other.fna
 printf 'chr1\t100\t6\t60\t61\nchr2\t50\t120\t60\t61\n' > data/genome.fa.fai
 c() {
@@ -114,6 +125,7 @@ c 'seqtool index data/'
 c 'seqtool faidx -o data/genome.fa d'
 c 'seqtool faidx --ref=data/o'
 c 'seqfmt '
+c 'seqlegacy '
 c 'seqhelp -'
 c 'seqhelp --'
 c 'seqhelp '
