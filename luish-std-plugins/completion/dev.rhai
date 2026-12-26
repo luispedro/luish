@@ -14,7 +14,7 @@ fn from_help(path) {
 // The nearest Cargo.toml, read, or ().
 fn manifest() {
     let p = fs::find_up("Cargo.toml");
-    if p == () { () } else { kinds::toml(fs::read_file(p) ?? "") }
+    if p == () { () } else { toml::read_file(p) }
 }
 
 // The directory of the nearest Cargo.toml.
@@ -32,21 +32,27 @@ fn cargo_packages() {
     }
     let out = [];
     let name = (m["package"] ?? #{})["name"];
-    if name != () {
-        out.push(kinds::unquote(name));
+    if type_of(name) == "string" {
+        out.push(name);
     }
     let dir = manifest_dir();
-    for member in kinds::toml_list((m["workspace"] ?? #{})["members"] ?? "") {
-        let dirs = [member];
-        if member.ends_with("/*") {
-            let base = member.sub_string(0, member.len() - 1);
-            dirs = (fs::list_dir(dir + base) ?? []).map(|d| base + d);
-        }
-        for d in dirs {
-            let t = kinds::toml(fs::read_file(dir + d + "/Cargo.toml") ?? "");
-            let n = (t["package"] ?? #{})["name"];
-            if n != () {
-                out.push(kinds::unquote(n));
+    let members = (m["workspace"] ?? #{})["members"];
+    if type_of(members) == "array" {
+        for member in members {
+            if type_of(member) != "string" {
+                continue;
+            }
+            let dirs = [member];
+            if member.ends_with("/*") {
+                let base = member.sub_string(0, member.len() - 1);
+                dirs = (fs::list_dir(dir + base) ?? []).map(|d| base + d);
+            }
+            for d in dirs {
+                let t = toml::read_file(dir + d + "/Cargo.toml") ?? #{};
+                let n = (t["package"] ?? #{})["name"];
+                if type_of(n) == "string" {
+                    out.push(n);
+                }
             }
         }
     }
@@ -77,13 +83,16 @@ fn cargo_targets(kind) {
     }
     if kind == "bin" && fs::is_file(dir + "src/main.rs") {
         let name = (m["package"] ?? #{})["name"];
-        if name != () {
-            out.push(kinds::unquote(name));
+        if type_of(name) == "string" {
+            out.push(name);
         }
     }
-    for t in m[kind] ?? [] {
-        if t["name"] != () && !(kinds::unquote(t["name"]) in out) {
-            out.push(kinds::unquote(t["name"]));
+    let entries = m[kind];
+    if type_of(entries) == "array" {
+        for t in entries {
+            if type_of(t) == "map" && type_of(t["name"]) == "string" && !(t["name"] in out) {
+                out.push(t["name"]);
+            }
         }
     }
     out
@@ -125,10 +134,10 @@ fn cargo_deps() {
 fn cargo_profiles() {
     let out = ["dev", "release", "test", "bench"];
     let m = manifest();
-    if m != () {
-        for t in m.keys() {
-            if t.starts_with("profile.") && !(t.sub_string(8) in out) {
-                out.push(t.sub_string(8));
+    if m != () && type_of(m["profile"]) == "map" {
+        for p in m["profile"].keys() {
+            if !(p in out) {
+                out.push(p);
             }
         }
     }

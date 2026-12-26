@@ -432,6 +432,8 @@ status 0
 --- pnpm ch
 check 	tsc
 status 0
+--- npm run 
+status 1
 === conda
 --- conda activate 
 base 

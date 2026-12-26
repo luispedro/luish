@@ -55,7 +55,6 @@ fn python_packages(python) {
 
 // The name of a package in a requirement (`numpy>=2` is `numpy`).
 fn requirement_name(r) {
-    let r = kinds::unquote(r);
     let end = r.len();
     let k = 0;
     for c in r.chars() {
@@ -74,14 +73,30 @@ fn pyproject_deps() {
     if p == () {
         return [];
     }
-    let t = kinds::toml(fs::read_file(p) ?? "");
+    let t = toml::read_file(p) ?? #{};
+    let proj = t["project"] ?? #{};
     let out = [];
-    for r in kinds::toml_list((t["project"] ?? #{})["dependencies"] ?? "") {
-        out.push(requirement_name(r));
+    if type_of(proj) == "map" && type_of(proj["dependencies"]) == "array" {
+        for r in proj["dependencies"] {
+            if type_of(r) == "string" {
+                out.push(requirement_name(r));
+            }
+        }
     }
-    for g in (t["dependency-groups"] ?? #{}).values() + (t["project.optional-dependencies"] ?? #{}).values() {
-        for r in kinds::toml_list(g) {
-            out.push(requirement_name(r));
+    let groups = [];
+    if type_of(t["dependency-groups"]) == "map" {
+        groups += t["dependency-groups"].values();
+    }
+    if type_of(proj) == "map" && type_of(proj["optional-dependencies"]) == "map" {
+        groups += proj["optional-dependencies"].values();
+    }
+    for g in groups {
+        if type_of(g) == "array" {
+            for r in g {
+                if type_of(r) == "string" {
+                    out.push(requirement_name(r));
+                }
+            }
         }
     }
     out
@@ -155,66 +170,87 @@ fn conda_packages(words, ctx) {
     out
 }
 
-// The manifest of the pixi workspace: pixi.toml, or the tool.pixi tables
-// of pyproject.toml, with the `tool.pixi.` taken out of their names.
+// The manifest of the pixi workspace: pixi.toml, or `[tool.pixi]` of
+// pyproject.toml.
 fn pixi_manifest() {
     let p = fs::find_up("pixi.toml");
     if p != () {
-        return kinds::toml(fs::read_file(p) ?? "");
+        return toml::read_file(p) ?? #{};
     }
     let p = fs::find_up("pyproject.toml");
     if p == () {
         return #{};
     }
-    let t = kinds::toml(fs::read_file(p) ?? "");
-    let out = #{};
-    for k in t.keys() {
-        if k.starts_with("tool.pixi.") {
-            out[k.sub_string(10)] = t[k];
-        }
-    }
-    out
+    let t = toml::read_file(p) ?? #{};
+    let tool = t["tool"];
+    let pixi = if type_of(tool) == "map" { tool["pixi"] } else { () };
+    if type_of(pixi) == "map" { pixi } else { #{} }
 }
 
-// The command of a pixi task: a string, or the `cmd` of an inline table.
-fn task_command(v) {
-    v.trim();
-    if v.starts_with("{") {
-        let k = v.index_of("cmd");
-        if k < 0 {
-            return "";
+// All scopes of a pixi manifest that can hold `tasks` or `dependencies`
+// tables: the root, each `[target.*]`, each `[feature.*]`, and their
+// nested `[feature.*.target.*]`.
+fn pixi_scopes(m) {
+    let scopes = [m];
+    if type_of(m["target"]) == "map" {
+        for t in m["target"].values() {
+            if type_of(t) == "map" {
+                scopes.push(t);
+            }
         }
-        let rest = v.sub_string(k + 3);
-        let eq = rest.index_of("=");
-        rest = rest.sub_string(eq + 1);
-        rest.trim();
-        let q = rest[0];
-        let end = rest.index_of(q, 1);
-        return if end > 0 { rest.sub_string(1, end - 1) } else { "" };
     }
-    kinds::unquote(v)
+    if type_of(m["feature"]) == "map" {
+        for f in m["feature"].values() {
+            if type_of(f) == "map" {
+                scopes.push(f);
+                if type_of(f["target"]) == "map" {
+                    for t in f["target"].values() {
+                        if type_of(t) == "map" {
+                            scopes.push(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    scopes
+}
+
+// The command description of a pixi task entry (a string, an array, or a
+// table with `cmd`).
+fn task_command(v) {
+    if type_of(v) == "string" {
+        return v;
+    }
+    if type_of(v) == "array" {
+        return v.join(" ");
+    }
+    if type_of(v) == "map" {
+        let cmd = v["cmd"];
+        if type_of(cmd) == "string" {
+            return cmd;
+        }
+        if type_of(cmd) == "array" {
+            return cmd.join(" ");
+        }
+    }
+    ""
 }
 
 // The tasks of the pixi workspace (of all features and targets), with
 // their commands as descriptions.
 fn pixi_tasks() {
-    let m = pixi_manifest();
     let out = [];
     let seen = #{};
-    for k in m.keys() {
-        if k == "tasks" || k.ends_with(".tasks") {
-            for t in m[k].keys() {
-                if !seen.contains(t) {
-                    seen[t] = true;
-                    out.push(#{value: t, desc: task_command(m[k][t])});
-                }
-            }
-        } else if k.starts_with("tasks.") || k.contains(".tasks.") {
-            // `[tasks.NAME]`
-            let t = k.sub_string(k.index_of("tasks.") + 6);
+    for scope in pixi_scopes(pixi_manifest()) {
+        let tasks = scope["tasks"];
+        if type_of(tasks) != "map" {
+            continue;
+        }
+        for t in tasks.keys() {
             if !seen.contains(t) {
                 seen[t] = true;
-                out.push(#{value: t, desc: kinds::unquote(m[k]["cmd"] ?? "")});
+                out.push(#{value: t, desc: task_command(tasks[t])});
             }
         }
     }
@@ -223,22 +259,27 @@ fn pixi_tasks() {
 
 fn pixi_envs() {
     let out = ["default"];
-    for e in (pixi_manifest()["environments"] ?? #{}).keys() {
-        if !(e in out) {
-            out.push(e);
+    let envs = pixi_manifest()["environments"];
+    if type_of(envs) == "map" {
+        for e in envs.keys() {
+            if !(e in out) {
+                out.push(e);
+            }
         }
     }
     out
 }
 
 fn pixi_deps() {
-    let m = pixi_manifest();
     let out = [];
-    for k in m.keys() {
-        if k == "dependencies" || k.ends_with(".dependencies") || k.ends_with("pypi-dependencies") {
-            for d in m[k].keys() {
-                if !(d in out) {
-                    out.push(d);
+    for scope in pixi_scopes(pixi_manifest()) {
+        for key in ["dependencies", "pypi-dependencies"] {
+            let deps = scope[key];
+            if type_of(deps) == "map" {
+                for d in deps.keys() {
+                    if !(d in out) {
+                        out.push(d);
+                    }
                 }
             }
         }
@@ -252,20 +293,20 @@ fn package_json() {
     if p == () {
         return #{};
     }
-    let r = #{};
-    try {
-        r = parse_json(fs::read_file(p) ?? "{}");
-    } catch {
-    }
+    let r = json::read_file(p);
     if type_of(r) == "map" { r } else { #{} }
 }
 
 // The scripts of package.json, with their commands.
 fn npm_scripts() {
-    let scripts = package_json().scripts ?? #{};
+    let scripts = package_json().scripts;
+    if type_of(scripts) != "map" {
+        return [];
+    }
     let out = [];
     for k in scripts.keys() {
-        out.push(#{value: k, desc: scripts[k]});
+        let desc = if type_of(scripts[k]) == "string" { scripts[k] } else { "" };
+        out.push(#{value: k, desc: desc});
     }
     out
 }
@@ -274,9 +315,11 @@ fn npm_deps() {
     let p = package_json();
     let out = [];
     for f in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
-        for d in (p[f] ?? #{}).keys() {
-            if !(d in out) {
-                out.push(d);
+        if type_of(p[f]) == "map" {
+            for d in p[f].keys() {
+                if !(d in out) {
+                    out.push(d);
+                }
             }
         }
     }

@@ -1615,8 +1615,8 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   read this way (each takes about 10 ms), and openssl's commands from their `-help`, but pip, conda and npm are written
   out, as they take 60 to 300 ms to start. `kinds.rhai` also exports `with_suffix` (2- and 3-arg with skipped
   directory names), `compressed`, `with_words`, `sep_list`/`comma_list`, `xdg_config`/`xdg_data`/`xdg_cache`,
-  `is_name`, and `opt_last`. `kinds::toml` reads enough TOML for manifests (`Cargo.toml`, `pixi.toml`,
-  `pyproject.toml`), and `kinds::mount_table` the file systems of `/proc/mounts`, with all four of the kernel's escapes
+  `is_name`, and `opt_last`. Manifests (`Cargo.toml`, `pixi.toml`, `pyproject.toml`, `package.json`) are parsed with
+  `toml::read_file` and `json::read_file`, and `kinds::mount_table` reads the file systems of `/proc/mounts`, with all four of the kernel's escapes
   (`\040`, `\011`, `\012`, `\134`, the last decoded last; test: `tests/plugins/std_mounts.sh`).
   Files are listed with `sh::glob`: `kinds::listing` (the `files` and `dirs` of values such as `-fFILE`) is one
   `*(-M)` (`D` after a `.`), and `kinds::files_matching(cur, pattern)` (the files that a pattern such as

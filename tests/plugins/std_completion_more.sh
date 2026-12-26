@@ -202,6 +202,8 @@ c 'npm rm '
 c 'npm i -D'
 c 'yarn se'
 c 'pnpm ch'
+printf '{truncated' > package.json
+c 'npm run '
 
 echo "=== conda"
 mkdir -p conda/bin conda/envs/py3 conda/envs/.hidden conda/envs/py3/conda-meta
