@@ -165,8 +165,20 @@ time_benchmark() {
 		_b=$1
 		shift
 		"$@" || return 1
-		# command,mean,stddev,median,user,system,min,max
-		sed 1d "$tmp/$_b.csv" | awk -F, '{ print $1, $2, $3 }' > "$tmp/$_b.times"
+		# Columns by name, as they differ between versions: hyperfine 1 has
+		# command,mean,stddev,... and hyperfine 2 has
+		# command,time_wall_clock_unit,time_wall_clock_mean,... (in seconds).
+		awk -F, '
+			NR == 1 {
+				for (i = 1; i <= NF; i++) { sub(/^time_wall_clock_/, "", $i); col[$i] = i }
+				if (!col["command"] || !col["mean"] || !col["stddev"]) {
+					print "run.sh: unknown hyperfine CSV columns: " $0 > "/dev/stderr"
+					exit 1
+				}
+				next
+			}
+			{ print $col["command"], $col["mean"], $col["stddev"] }' \
+			"$tmp/$_b.csv" > "$tmp/$_b.times" || return 1
 	else
 		: > "$tmp/$1.times"
 		i=1
