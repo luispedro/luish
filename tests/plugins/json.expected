@@ -6,4 +6,7 @@ file: luish 6 true true
 array file: 2 2
 bad files: true true true true
 nul: string contains a NUL byte
+stringify: 1 true true true
+stringify prims: null 42 false
+stringify bad: true true
 load: 0

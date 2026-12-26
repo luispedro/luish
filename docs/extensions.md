@@ -537,6 +537,7 @@ and never throws on malformed input: any parse error gives `()`.
 |---|---|
 | `json::parse(text)` | Parse `text` as JSON, or return `()` on any parse error |
 | `json::read_file(path)` | Read and parse the JSON file `path`, or return `()` if it is missing, unreadable, not valid UTF-8 or not valid JSON |
+| `json::stringify(value)` | Serialize a Rhai value (map, array, string, number, boolean or `()` as `null`) to compact RFC 8259 JSON, or return `()` for unsupported types, non-finite floats or excessive nesting |
 
 ```rhai
 let cfg = json::read_file(`${home}/.config/app/settings.json`) ?? #{};

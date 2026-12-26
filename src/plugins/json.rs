@@ -1,12 +1,15 @@
-//! The `json` module: fallible RFC 8259 JSON parsing directly into Rhai
-//! values (`json::parse`, `json::read_file`).
+//! The `json` module: fallible RFC 8259 JSON parsing and serialization
+//! directly to and from Rhai values (`json::parse`, `json::read_file`,
+//! `json::stringify`).
 //!
 //! Rhai's built-in `parse_json` only accepts JSON objects and throws syntax
 //! errors that `try` cannot catch. These functions accept any JSON value
 //! (object, array, string, number, boolean, null) and return `()` on any
-//! parse error or unreadable file.
+//! parse/serialization error or unreadable file.
 
-use rhai::{Array, Dynamic, Map, Module};
+use std::fmt::Write as _;
+
+use rhai::{Array, Dynamic, ImmutableString, Map, Module};
 
 use super::rhai::{RhaiResult, to_shell};
 
@@ -284,10 +287,103 @@ fn read_file(path: &str) -> RhaiResult<Dynamic> {
         .unwrap_or(Dynamic::UNIT))
 }
 
+fn write_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_value(out: &mut String, val: &Dynamic, depth: usize) -> Option<()> {
+    if val.is_unit() {
+        out.push_str("null");
+        return Some(());
+    }
+    if let Ok(b) = val.as_bool() {
+        out.push_str(if b { "true" } else { "false" });
+        return Some(());
+    }
+    if let Ok(n) = val.as_int() {
+        let _ = write!(out, "{n}");
+        return Some(());
+    }
+    if let Ok(f) = val.as_float() {
+        if !f.is_finite() {
+            return None;
+        }
+        let _ = write!(out, "{f:?}");
+        return Some(());
+    }
+    if let Ok(c) = val.as_char() {
+        let mut buf = [0u8; 4];
+        write_json_str(out, c.encode_utf8(&mut buf));
+        return Some(());
+    }
+    if let Some(s) = val.read_lock::<ImmutableString>() {
+        write_json_str(out, &s);
+        return Some(());
+    }
+    if let Some(arr) = val.read_lock::<Array>() {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        out.push('[');
+        for (i, item) in arr.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_value(out, item, depth + 1)?;
+        }
+        out.push(']');
+        return Some(());
+    }
+    if let Some(map) = val.read_lock::<Map>() {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        out.push('{');
+        for (i, (k, v)) in map.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_json_str(out, k);
+            out.push(':');
+            write_value(out, v, depth + 1)?;
+        }
+        out.push('}');
+        return Some(());
+    }
+    None
+}
+
+/// Serializes a Rhai value as compact RFC 8259 JSON, returning `None` for
+/// unsupported types, non-finite floats, or excessive nesting.
+pub fn stringify(val: &Dynamic) -> Option<String> {
+    let mut out = String::new();
+    write_value(&mut out, val, 0)?;
+    Some(out)
+}
+
 pub fn module() -> Module {
     let mut m = Module::new();
     m.set_native_fn("parse", |text: &str| Ok(parse(text).unwrap_or(Dynamic::UNIT)));
     m.set_native_fn("read_file", read_file);
+    m.set_native_fn("stringify", |val: Dynamic| {
+        Ok(stringify(&val).map_or(Dynamic::UNIT, Dynamic::from))
+    });
     m
 }
 
@@ -396,5 +492,26 @@ mod tests {
         assert!(parse(&ok).is_some());
         let too_deep = format!("{}{}", "[".repeat(MAX_DEPTH + 1), "]".repeat(MAX_DEPTH + 1));
         assert!(parse(&too_deep).is_none());
+    }
+
+    #[test]
+    fn stringify_round_trips() {
+        assert_eq!(stringify(&Dynamic::UNIT).as_deref(), Some("null"));
+        assert_eq!(stringify(&Dynamic::from(true)).as_deref(), Some("true"));
+        assert_eq!(stringify(&Dynamic::from(-42_i64)).as_deref(), Some("-42"));
+        assert_eq!(stringify(&Dynamic::from(1.5_f64)).as_deref(), Some("1.5"));
+        assert_eq!(
+            stringify(&Dynamic::from("a\"b\\c\n\u{0001}é")).as_deref(),
+            Some(r#""a\"b\\c\n\u0001é""#)
+        );
+        assert!(stringify(&Dynamic::from(f64::NAN)).is_none());
+        assert!(stringify(&Dynamic::from(f64::INFINITY)).is_none());
+
+        let parsed = parse(r#"{"a":1,"b":[true,null,"x\ny"],"c":{"d":2.5}}"#).unwrap();
+        let text = stringify(&parsed).unwrap();
+        let again = parse(&text).unwrap().cast::<Map>();
+        assert_eq!(again["a"].clone().cast::<i64>(), 1);
+        assert_eq!(again["b"].clone().cast::<Array>()[2].clone().cast::<String>(), "x\ny");
+        assert_eq!(again["c"].clone().cast::<Map>()["d"].clone().cast::<f64>(), 2.5);
     }
 }

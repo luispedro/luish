@@ -1539,11 +1539,12 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   and non-regular files return `()` without blocking, and accepts an optional `max_bytes` cap. **`fs::mkdir_p`**,
   **`fs::rename`**, and **`fs::mktemp_dir`** (`sys::mkdtemp`, mode `0700`, rejecting `/` in prefix) complete safe
   PATH-independent persistence. Test: `tests/plugins/fs.sh`.
-- **`json::parse` and `json::read_file`** (`plugins/json.rs`): a zero-dependency RFC 8259 parser directly into
-  `rhai::Dynamic` (objects as `Map`, arrays as `Array`, integers fitting `i64` as `i64`, other finite numbers as `f64`,
-  booleans as `bool`, `null` as `()`), capped at 128 levels of nesting. Unlike Rhai's `parse_json`, any JSON value is
-  accepted and syntax errors (or missing/unreadable/non-UTF-8 files in `read_file`) return `()` instead of throwing an
-  uncatchable syntax error. Tests: unit tests in `json.rs`, `tests/plugins/json.sh`.
+- **`json::parse`, `json::read_file`, and `json::stringify`** (`plugins/json.rs`): a zero-dependency RFC 8259 parser
+  and serializer directly to/from `rhai::Dynamic` (objects as `Map`, arrays as `Array`, integers fitting `i64` as `i64`,
+  other finite numbers as `f64`, booleans as `bool`, `null` as `()`), capped at 128 levels of nesting. Unlike Rhai's
+  `parse_json`, any JSON value is accepted and syntax errors (or missing/unreadable/non-UTF-8 files in `read_file`, or
+  non-finite floats / unsupported types in `stringify`) return `()` instead of throwing an uncatchable syntax error.
+  Tests: unit tests in `json.rs`, `tests/plugins/json.sh`.
 - **`toml::parse` and `toml::read_file`** (`plugins/toml.rs`): fallible TOML parsing directly into `rhai::Dynamic`
   backed by the existing `toml-span` dependency (tables as `Map`, arrays and arrays of tables as `Array`, strings,
   `i64`, `f64`, `bool`; TOML datetimes are not supported by `toml-span` and return `()`). Pre-scans bracket/brace

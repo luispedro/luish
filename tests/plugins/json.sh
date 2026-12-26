@@ -33,6 +33,13 @@ let a = json::read_file("array.json");
 print(`array file: ${a.len()} ${a[1].id}`);
 print(`bad files: ${json::read_file("broken.json") == ()} ${json::read_file("nonutf8.json") == ()} ${json::read_file("missing.json") == ()} ${json::read_file("dir") == ()}`);
 try { json::read_file("a\x00b"); } catch (e) { print(`nul: ${e}`); }
+
+// json::stringify serializes maps, arrays and primitives, returning () on unsupported values.
+let s = json::stringify(#{a: 1, b: [true, (), "hi\n\"x\""]});
+let rt = json::parse(s);
+print(`stringify: ${rt.a} ${rt.b[0]} ${rt.b[1] == ()} ${rt.b[2] == "hi\n\"x\""}`);
+print(`stringify prims: ${json::stringify(())} ${json::stringify(42)} ${json::stringify(false)}`);
+print(`stringify bad: ${json::stringify(timestamp()) == ()} ${json::stringify(0.0 / 0.0) == ()}`);
 P
 __luish_internal plugin load ./test_json.rhai
 echo "load: $?"
