@@ -1585,7 +1585,7 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
 - `vcs.rs` reads `.git` without forking (`HEAD`, loose and packed refs, `commondir` for worktrees, `vcs_info`'s action
   names, the stash log), running git only for the reftable format and for `vcs::status` (`git --no-optional-locks
   status --porcelain=v2 --branch -z`). Not supported: bare repositories, `GIT_DIR`, `GIT_CEILING_DIRECTORIES`.
-- Examples: `docs/examples/cobra.rhai` (programs built with Cobra). Plugins for use, in the collection
+- Plugins for use, in the collection
   `luish-std-plugins/` (to become a repository of its own; the source `std`): `completion/git.rhai`
   (lists commands from `LC_ALL=C git help -a` without the low-level and guide sections, options from
   `git CMD --git-completion-helper`, files from `ls-files`/`diff --cached`, collapsed to the next directory; `git diff`

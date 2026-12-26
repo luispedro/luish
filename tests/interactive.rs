@@ -1931,18 +1931,14 @@ fn plugin_completer() {
     assert_eq!(sh.exit_status(), 0);
 }
 
-/// The Cobra plugin of the documentation, with a stand-in for a program
-/// built with Cobra.
+/// Cobra completion from `luish-std-plugins/completion` (`complete-cobra`),
+/// with a stand-in for a program built with Cobra.
 #[cfg(feature = "plugins")]
 #[test]
 fn cobra_completer() {
     let mut sh = Pty::spawn_term("cobra", "vt100");
-    let plugin = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/examples/cobra.rhai")).unwrap();
-    std::fs::write(
-        sh.path("cobra.rhai"),
-        plugin + "sh::completer(\"frob\", Fn(\"cobra\"));\n",
-    )
-    .unwrap();
+    let completion = concat!(env!("CARGO_MANIFEST_DIR"), "/luish-std-plugins/completion");
+    std::fs::write(sh.path("notes.txt"), "").unwrap();
     std::fs::create_dir(sh.path("bin")).unwrap();
     let frob = sh.path("bin/frob");
     write_script(
@@ -1958,7 +1954,9 @@ esac
 "#,
     );
     sh.expect("$ ");
-    sh.send("PATH=$HOME/bin:$PATH; plugin load ./cobra.rhai; echo \"loaded $?\"\n");
+    sh.send(&format!(
+        "PATH=$HOME/bin:$PATH; plugin load '{completion}' && complete-cobra frob; echo \"loaded $?\"\n"
+    ));
     sh.expect("loaded 0\n");
     sh.expect("$ ");
     sh.send("frob ser\t\n");
@@ -1969,8 +1967,8 @@ esac
     sh.expect("frob:serve --port=80\n");
     sh.expect("$ ");
     // Filenames when the program gives nothing (flag 4 unset).
-    sh.send("frob status cob\t\n");
-    sh.expect("frob:status cobra.rhai\n");
+    sh.send("frob status not\t\n");
+    sh.expect("frob:status notes.txt\n");
     sh.expect("$ ");
     sh.send("frob \t\t");
     // (The `s` the two commands have in common is shaded.)
