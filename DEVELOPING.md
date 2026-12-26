@@ -48,6 +48,27 @@ startup reads `plugins.lock` and looks for the extracted commits, so it never to
 `HISTSIZE` are POSIX variables and zsh shares the file. Names are only looked up when `setopt` runs. `-p` rather than
 `-g` for the group, because `-g` means "global" to zsh's `typeset`.
 
+**What keeps later work possible.** All shell state lives in `Shell`, so it can be snapshotted, compared and
+restored (the startup cache rests on this). The line editor gets only plain data (`Names`, `Request`), so it can run in
+another process (the SSH mode does). All assignments go through one function, and the shell tracks the current file as
+well as the line, for tracing variables and for error messages with a stack. The options that change parsing are
+checked in one place in the lexer (as `Parser::bareglobqual` is); with them off, POSIX scripts must parse, behave and
+perform exactly as without the extension.
+
+### Decided against
+
+- **zsh's hook functions** (`chpwd`, `precmd` ... as shell functions, and the `*_functions` arrays): the zsh hook
+  snippets of tools such as direnv, zoxide or mise use other zsh syntax too, and an extension's hook can call a shell
+  function with `sh::run`. If compatibility is ever wanted, a std plugin can map the zsh names onto the hooks.
+- **Other parts of zsh** that aren't used or are easy to rewrite in POSIX sh: the two-argument `cd old new`, `zed`,
+  `zcalc`, zsh-history-substring-search, zsh-nvm, zplug, and `fpath`/`compinit`.
+- **Arrays** (2026-09-29): zsh's `integer` built-in and base argument (`typeset -i 16 x`), `typeset -F`, highlighting
+  subscripts beyond what the highlighter already does, completing keys that contain `'`, and `0` rather than `''` for
+  the holes filled in integer arrays.
+- **Stale-while-revalidate for the startup cache** (2026-10-14): rerunning the scripts in the background and merging
+  the differences into running shells. Blocks list what they depend on instead, and `check-cache` finds what a key
+  misses.
+
 ## Repository layout
 
 ```
@@ -96,7 +117,7 @@ bench/                  # script benchmarks, and extensions/ for Rhai commands (
 scripts/                # dist.sh (release packages), test-install.sh (tests install.sh with them)
 install.sh              # the `curl | sh` installer, which downloads a release
 flake.nix               # the Nix package and dev shell (see Releases)
-docs/                   # user documentation; docs/builtins/ is compiled into `help`; docs/examples/ has example plugins
+docs/                   # user documentation; docs/builtins/ is compiled into `help`
 luish-std-plugins/      # a collection of plugins (completion, bash-completion, notify), see its README.md
 ```
 
@@ -1340,9 +1361,7 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   takes `startup` as a third name, built the same way as `rc` and `login` (`Cache::built_by`'s `-i` branch, since
   neither file runs outside an interactive shell). Tests: `misc/startup_cache_blocks.sh`,
   `tests/plugins/startup_cache_blocks.sh`.
-- Not yet done (see `PLAN.md`, Caching of login scripts): `commands=(...)`, warning about variables a block reads but doesn't list,
-  and `flock` for many shells at once. Background revalidation and merging into running shells won't be: blocks
-  list what they depend on instead.
+- Not yet done: see Startup cache in `PLAN.md`.
 - `config.toml` is parsed with `toml-span`; errors are `luish: PATH: line N: ...`, in the file's order. A key directly
   under `[options]` is a setting by its `setopt` name. The `alias` table defines regular aliases, and its `global` and
   `suffix` tables the other kinds (so a string named `global` or `suffix` is a regular alias, and TOML won't have both
@@ -1404,9 +1423,11 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   `set_max_array_size` or `set_max_map_size` set, Rhai walks the whole container after every mutating call
   (`calc_data_sizes`), which made building a list quadratic (20,000 pushes took 454 ms rather than 10 ms). Instead,
   `enter` compares the peak RSS (`getrusage`, two syscalls per outermost call) before and after, and warns when a
-  call raised it by more than 256 MiB (`MEMORY_WARNING`). It is a high-water mark, so only growth beyond the
-  previous peak is seen, and a runaway loop is only stopped by Ctrl-C (or a completer's time limit). Test:
-  `tests/plugins/memory.sh`.
+  call raised it by more than 256 MiB (`MEMORY_WARNING`). While the call runs, `on_progress` checks the peak too
+  (every 256 operations) and stops code that raised it by more than 512 MiB (`MEMORY_LIMIT`, `RSS_LIMIT`). The peak
+  is a high-water mark, so only growth beyond the previous one is seen. A runaway loop that doesn't use memory is
+  only stopped by Ctrl-C, or by the time limit of interactive hooks, completers and widgets. Tests:
+  `tests/plugins/memory.sh` (the warning), `rss_limit_stops_rhai_loop` in `rhai.rs`.
 - Completers run with `Shell::jobctl` taken out (so their commands aren't jobs and don't save the editor's raw modes)
   and `$?` kept; they are stopped after 2 s (checked every 1024 operations). An error is printed (after a newline,
   in interactive shells, to leave the command line) and the line redrawn by returning the word itself as the only
@@ -1432,7 +1453,7 @@ luish-std-plugins/      # a collection of plugins (completion, bash-completion, 
   shells; `Shell::exit` runs `exit` after the `EXIT` trap, unless `in_subshell`. Like the trap, `exit` hooks keep the
   shell from exec'ing its last command (`plugins::exit_hooks`, next to `has_traps`). `exit` in a hook exits the shell
   (from `exit`, with its status). Without a host, each costs one `Option` check. luish doesn't call shell functions
-  with zsh's hook names, by design (PLAN, Phase 13). Tests: `tests/plugins/hooks.sh`.
+  with zsh's hook names, by design (see [Decided against](#decided-against)). Tests: `tests/plugins/hooks.sh`.
 - **`plugin run`** (`Host::run`) runs a file or `-c` code once, as id 0 (`CURRENT`), which no plugin has: nothing is
   added to `Host::plugins`, so no plugin is unloaded by name, and `register` refuses hooks, completers and built-ins
   (they would outlive their AST's owner). `argv` is pushed into the scope and the value comes from
@@ -1847,8 +1868,7 @@ no plugin completer, as luish's own completer skips it as a
   directories with an entry point, so a repository's `docs/` and `src/` aren't plugins), which is an error; so `sync` fetches it a second
   time, which the bare repository makes cheap. A source that can't be fetched leaves `config.toml` alone. Test:
   `tests/plugins/add.sh`.
-- Not yet done (see `PLAN.md`): `plugin remove`/`gc`, version requirements other than `"*"`, `flock` for
-  concurrent syncs, `login.lsh`.
+- Not yet done: see Plugins in `PLAN.md`.
 - Tests: `tests/plugins/*` (packages: `packages.sh` for local sources, `nested.sh` for sub-collections,
   `git_packages.sh` for git ones with
   `file://` repositories, `add.sh`, `post_rc.sh`, `manifest.sh`; completers through `__luish_internal complete`
@@ -1860,7 +1880,7 @@ no plugin completer, as luish's own completer skips it as a
 
 ### SSH mode (`remote/`, `interactive/remote.rs`)
 
-Started as a walking skeleton (`PLAN.md`, SSH client/server mode). `luish --remote CMD...` (the client) runs CMD with pipes for its
+`luish --remote CMD...` (the client) runs CMD with pipes for its
 stdin and stdout; CMD starts `luish --serve` (the server), usually through `ssh -T` (`--ssh HOST`). luish's own
 options among ssh's (`client::Ssh::parse`): `--luish-path=PROGRAM` replaces `luish`, `-e`/`--rsh`/`--ssh-command=COMMAND`
 replaces `ssh -T` (split into words as rsync does, with quotes), `--copy-luish` and `-o ssh.no_auto_copy`
@@ -2214,13 +2234,13 @@ Checked on 2026-09-26 (the scripts are not in the repository):
   - The 79 files that list dash (1626 cases): 1433 give dash's stdout and status. Of the 193 others, 87 are
     extensions (dash fails, luish does as bash or zsh), 54 differ from a dash that succeeds but do as bash or zsh
     (the deviations: `builtin`, `shopt`, `$LINENO`, `kill -l`, `++`, `[[`...), and 52 match none of the three: bash
-    features luish lacks (`(( ))`, `test -v`, `printf %q`, `${x@Q}`, `$'...'`, `ulimit --all`, `kill -L`, `wait
-    -n`, `mapfile`), arrays without holes, zsh's sh emulation where bash differs (quoted keys in `${A['k']}`), dash's
-    `^` in brackets also in `${x//[^a]/}`, and races in the cases (`wait -n`, `kill %%` moved between the last two
-    groups from one run to the next). No crashes or timeouts.
+    features luish lacks (`(( ))`, `test -v`, `printf %q`, `${x@Q}`, `$'...'`, `ulimit --all`, `kill -L`, and
+    `wait -n` and `mapfile`, built since), arrays without holes, zsh's sh emulation where bash differs (quoted keys
+    in `${A['k']}`), dash's `^` in brackets also in `${x//[^a]/}`, and races in the cases (`wait -n`, `kill %%` moved
+    between the last two groups from one run to the next). No crashes or timeouts.
   - The 59 that don't list dash (1179 cases): 617 give bash's or zsh's output (or the expected one), and with
     `-o expand.braces -o glob.star`, 64 of the 68 in the brace, globstar and glob-bash files do. The rest are features luish lacks: `(( ))`
-    and `for ((`, `extglob`, `GLOBIGNORE`, `DEBUG` and `ERR` traps, namerefs, `type -t/-p/-a`, most `read`
+    and `for ((` (built since), `extglob`, `GLOBIGNORE`, `DEBUG` and `ERR` traps, namerefs, `type -t/-p/-a`, most `read`
     options, bash's `\u` prompts, `typeset NAME+=`, `typeset a[i]=x`, `$(<file)` (built since), sparse arrays, characters
     rather than bytes in `${x:i:n}` and patterns, `${x////c}` (bash reads the pattern as `/`), recursive arithmetic on
     variables' values (dash's `Illegal number`), `[[ -v a[i] ]]`.

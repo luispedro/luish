@@ -1114,6 +1114,15 @@ plugins they load with `plugin load`), in a shared cache of their own
 (`startup-HOST`) since neither file is cached as a whole; elsewhere (in a script), and inside
 another block, the body just runs.
 
+The functions a block defines are parsed again at every start, which takes a
+few milliseconds for a file as large as `nvm.sh`. If you rarely call `nvm`
+itself, you can load it on the first call instead, with the `bin` directory of
+your default version of Node on `PATH`:
+
+```sh
+nvm() { unset -f nvm; . "$NVM_DIR/nvm.sh"; nvm "$@"; }
+```
+
 A plugin can have blocks too, cached on its own as any other. With
 `startup.auto_cache`, in a plugin that `config.toml` enables, or that a file
 of `rc.d` loads with `plugin load`, the entry that loads the plugin (that of

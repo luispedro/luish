@@ -2,22 +2,22 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-luish is a POSIX `sh` for Linux, written in Rust, and the author's daily-driver shell in place of zsh. dash is the
-reference implementation: where POSIX is ambiguous, match dash. It must be as fast as dash, and anything beyond POSIX
-must cost nothing when unused. That is strict for scripts and `-c` (time and memory). Interactive shells are judged on
+luish is a POSIX `sh` for Linux, written in Rust, and the author's daily-driver shell. dash is the reference
+implementation: where POSIX is ambiguous, match dash. It must be as fast as dash, and anything beyond POSIX must cost
+nothing when unused. That is strict for scripts and `-c` (time and memory). Interactive shells are judged on
 responsiveness and functionality instead: a few bytes per variable or history entry for interactive features is fine,
 as long as the prompt and line editor stay fast. A change in behaviour must be opt-in; a pure extension (giving a
 meaning to what is an error in dash, such as `a=(x y)`) may be always on.
 
 ## Project documents
 
-- `GOALS.md`: the goals. luish has replaced zsh as the author's shell; its core is POSIX conformance at dash's
-  speed, and every extension must cost nothing when unused.
-- `PLAN.md`: what is still to be built, by phase (the phase numbers are used throughout the other documents),
-  starting with the next steps in priority order.
-- `DEVELOPING.md`: developer documentation: design decisions, implementation notes by area with the tests that cover
-  them, deviations and their tests, dash's quirks, conformance results and performance notes (the timings themselves
-  are in `docs/performance.md`). **Update it (and the user docs) in the same commit as any change in behaviour.**
+- `GOALS.md`: the goals and non-goals.
+- `PLAN.md`: what is still to be built, by area, starting with the next steps in priority order. Only open work:
+  remove an item in the commit that finishes it, and put lasting design notes in `DEVELOPING.md`.
+- `DEVELOPING.md`: developer documentation: design decisions (and what was decided against), implementation notes by
+  area with the tests that cover them, deviations and their tests, dash's quirks, conformance results and performance
+  notes (the timings themselves are in `docs/performance.md`). **Update it (and the user docs) in the same
+  commit as any change in behaviour.**
 - `docs/compatibility.md`: deliberate differences from dash, grouped by what luish follows instead (zsh is preferred
   beyond POSIX), and the known limitations. Each deviation needs a test (a `# reference: zsh` case, or else a
   `.expected` one), listed in `DEVELOPING.md`.
@@ -52,7 +52,7 @@ pixi run docs                     # build the user docs into docs/_build/html (w
 fuzz/run.sh parse 60              # a cargo-fuzz target for 60 s (outside pixi: needs nightly; DEVELOPING.md, Fuzzing)
 ```
 
-`rustfmt.toml` sets `max_width = 120`. Plugins (Phase 11, `src/plugins/`) use Rhai behind the default `plugins` cargo
+`rustfmt.toml` sets `max_width = 120`. Plugins (`src/plugins/`) use Rhai behind the default `plugins` cargo
 feature; `cargo clippy --all-targets --no-default-features` must also stay clean. A **plugin** is what
 `plugin load` loads (a directory of Rhai and shell files, a `.rhai` file or a `.lsh` file); its **extension** is its
 Rhai code (the directory's `extension.rhai`, or the `.rhai` file), which runs in the shell. Keep the two words apart, as
@@ -103,9 +103,9 @@ state on the `Shell` struct in `shell.rs`.
 - **Control flow** is `ExecResult = Result<i32, Flow>`. `Flow::Error` means "exit if non-interactive, otherwise return
   to the prompt" and is used for syntax errors, expansion errors, and failures of special built-ins. `set -e` is a
   counter (`errexit_suppressed`) raised inside conditions, on the left of `&&`/`||`, and after `!`.
-- **Command lookup** (`exec/simple.rs`): special built-in, function, regular built-in, then `PATH` (cached). Built-ins
-  are a `fn` table in `builtins/mod.rs`, flagged special or regular; the flag decides assignment scope and whether
-  errors exit the shell.
+- **Command lookup** (`exec/simple.rs`): special built-in, function, regular built-in, extension's built-in, then
+  `PATH` (cached). Built-ins are a `fn` table in `builtins/mod.rs`, flagged special or regular; the flag decides
+  assignment scope and whether errors exit the shell.
 - **Forking**: all forks go through `exec/fork.rs::fork_child` with a `ForkKind` (a foreground or background job's
   process, with its process group, or `NoJob` for command and process substitution), which sets up process groups
   and the terminal under job control. Children reset traps and signal dispositions in `child_reset`, with signals
