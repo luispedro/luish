@@ -50,7 +50,7 @@ interactively and can replace it for interactive use.
 
 POSIX `sh` has no arrays, `[[ ... ]]` or `${x/pattern/replacement}`, so scripts that need them are written for bash or
 zsh, which are slow. luish runs them, with the same syntax and mostly the
-same behaviour, about five times faster than bash or zsh (see [](performance.md)). Indexed and associative arrays,
+same behaviour, more than four times faster than bash or zsh (see [](performance.md)). Indexed and associative arrays,
 `typeset`, `[[ ... ]]`, zsh's parameter flags and bash's `${!name}` are always available, since they give a meaning to
 what is a syntax error in dash, so POSIX scripts keep working. See [](usage.md#shell-language-extensions).
 

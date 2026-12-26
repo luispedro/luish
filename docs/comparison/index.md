@@ -64,16 +64,16 @@ start other programs) and 5.6 times as long (scripts that mostly run inside the 
 
 | Benchmark | dash | luish | bash | zsh |
 |---|---|---|---|---|
-| arith | 1.00 | 0.64 | 2.68 | 1.69 |
-| functions | 1.00 | 0.92 | 5.61 | 4.20 |
-| strings | 1.00 | 0.78 | 3.07 | 2.54 |
-| textproc | 1.00 | 1.00 | 2.19 | 2.75 |
-| configure | 1.00 | 1.07 | 1.26 | 1.24 |
-| build | 1.00 | 0.36 | 1.11 | 1.13 |
-| arrays (not POSIX, so relative to luish) | | 1.00 | 4.48 | 4.94 |
+| arith | 1.00 | 0.67 | 2.63 | 1.67 |
+| functions | 1.00 | 0.93 | 5.59 | 4.08 |
+| strings | 1.00 | 0.79 | 3.35 | 2.68 |
+| textproc | 1.00 | 1.01 | 2.60 | 3.08 |
+| configure | 1.00 | 1.08 | 1.31 | 1.24 |
+| build | 1.00 | 0.34 | 1.11 | 1.12 |
+| arrays (not POSIX, so relative to luish) | | 1.00 | 4.18 | 4.60 |
 
-Starting luish takes about 0.2 ms longer than dash (0.62 ms against 0.42 ms for `sh -c true`), and a command
-substitution that forks about 1.3 times as long, as it is a larger program; that is most of the 7% on `configure`.
+Starting luish takes about 0.2 ms longer than dash (0.52 ms against 0.31 ms for `sh -c true`), and a command
+substitution that forks about 1.4 times as long, as it is a larger program; that is most of the 8% on `configure`.
 `build` takes about a third as long, as luish runs `basename` and `dirname` in the shell where dash starts the
 programs, and `$(echo ...)`, `$(printf ...)` and the like don't fork at all. Everything luish adds beyond POSIX is
 opt-in or gives a meaning to what is a syntax error in dash, so POSIX scripts don't pay for it.
@@ -81,7 +81,7 @@ opt-in or gives a meaning to what is a syntax error in dash, so POSIX scripts do
 ### bash and zsh scripts
 
 A script that needs bash or zsh only for arrays, `[[ ... ]]` and pattern substitution can often run under luish
-unchanged, about five times faster. luish has:
+unchanged, more than four times faster. luish has:
 
 - Indexed and associative arrays, `${!a[@]}`, `read -a`/`read -A`, and `typeset`/`declare` with the common options.
 - `[[ ... ]]`, with `=~` (setting both bash's `BASH_REMATCH` and zsh's `match`), `function`, `let`, `source`,
