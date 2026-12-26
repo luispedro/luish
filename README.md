@@ -22,8 +22,8 @@ as a daily driver, but as fast as possible (as fast or faster than
 - **Instant startup**: luish caches the effect of your startup files, so a shell starts in milliseconds even with
   `conda`, `nvm` and other slow initializations.
 - **A modern plugin architecture**: plugins in shell and [Rhai](https://rhai.rs), listed in `config.toml` (or added
-  with `plugin add`), fetched from git and pinned in a lock file. Plugins can add hooks, prompt variables, completion
-  and commands.
+  with `plugin add`), fetched from git and pinned in a lock file. Plugins can add hooks, prompt variables, completion,
+  commands, line-editor widgets and colour schemes.
 - **Remote shells that feel local**: `luish --ssh HOST` runs commands on HOST but edits command lines on your
   machine, so typing, the history and the completion menu don't wait for the network.
 - **bash's and zsh's scripting extensions**: arrays and associative arrays, `[[ ... ]]`, `${x/pattern/replacement}`,

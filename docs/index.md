@@ -11,7 +11,7 @@ as dash, with tab completion, history, line editing, globbing, and a modern plug
 Install it in one line (Linux on x86_64 or aarch64):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/luispedro/luish/main/install.sh | sh
+curl -fsSL https://luish-shell.xyz/install.sh | sh
 ```
 
 :::{div} luish-buttons
@@ -65,7 +65,7 @@ faster than bash and zsh on scripts, and as fast as dash
 to start an interactive shell, even with nvm or conda set up
 :::
 
-:::{grid-item-card} 270+
+:::{grid-item-card} 500+
 :class-card: luish-stat
 :shadow: none
 :link: plugins

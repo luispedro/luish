@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs luish from its GitHub releases, for Linux on x86_64 or aarch64:
 #
-#   curl -fsSL https://raw.githubusercontent.com/luispedro/luish/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/luispedro/luish/main/install.sh | sh -s -- --musl
+#   curl -fsSL https://luish-shell.xyz/install.sh | sh
+#   curl -fsSL https://luish-shell.xyz/install.sh | sh -s -- --musl
 #
 # Options, most also settable with an environment variable:
 #

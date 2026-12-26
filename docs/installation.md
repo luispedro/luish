@@ -6,7 +6,7 @@ Releases have binaries for Linux on x86_64 and aarch64. The install script picks
 `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/luispedro/luish/main/install.sh | sh
+curl -fsSL https://luish-shell.xyz/install.sh | sh
 ```
 
 If you have no configuration yet (`~/.config/luish` is missing or empty), the script then asks whether to write the
@@ -51,7 +51,7 @@ nix run github:luispedro/luish                  # run it without installing
 nix profile install github:luispedro/luish      # install it in your profile
 ```
 
-The first time you run it, it might take a few minutes to download the dependencies and build the binary, afterwards it be cached and run quickly.
+The first time you run it, it might take a few minutes to download the dependencies and build the binary; afterwards it will be cached and run quickly.
 
 On NixOS, add the flake to your system's inputs (`inputs.luish.url = "github:luispedro/luish";`) and use its package,
 here as a login shell:
@@ -70,7 +70,7 @@ in
 
 With Home Manager, add the same package to `home.packages`. `nix develop` gives
 a shell with the Rust toolchain and the tests' reference shells (see
-`DEVELOPING.md`).
+[DEVELOPING.md](https://github.com/luispedro/luish/blob/main/DEVELOPING.md)).
 
 ## From source
 
