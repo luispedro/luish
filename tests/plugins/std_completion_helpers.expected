@@ -122,3 +122,4 @@ warn: r: values key "--dead" does not match any option
 warn: r: unknown kind "bogus_kind" in args
 warn2: subs given without commands
 warn3: mode key "-Q" does not match any option
+warn4: values key "--typo" does not match any option

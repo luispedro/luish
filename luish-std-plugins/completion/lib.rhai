@@ -554,6 +554,20 @@ fn check_kind(k, where_desc, prefix, out) {
     out
 }
 
+fn collect_opt_names(spec, names) {
+    let t = parse((spec.opts ?? "") + "\n" + (spec.common ?? ""));
+    for k in t.index.keys() {
+        names[k] = true;
+    }
+    for sub in (spec.subs ?? #{}).values() {
+        names = collect_opt_names(sub, names);
+    }
+    for m in (spec.modes ?? #{}).values() {
+        names = collect_opt_names(m, names);
+    }
+    names
+}
+
 fn check_spec_at(spec, prefix) {
     let out = [];
     let t = parse((spec.opts ?? "") + "\n" + (spec.common ?? ""));
@@ -567,8 +581,13 @@ fn check_spec_at(spec, prefix) {
             out.push(`${prefix}value-taking option ${o.names[0]} is missing from values`);
         }
     }
+    let known = if spec.sub_spec == () {
+        if spec.commands == () && spec.modes == () { t.index } else { collect_opt_names(spec, #{}) }
+    } else {
+        ()
+    };
     for k in own_values.keys() {
-        if spec.commands == () && spec.modes == () && t.index[k] == () {
+        if known != () && known[k] == () {
             out.push(`${prefix}values key "${k}" does not match any option`);
         }
         out = check_kind(own_values[k], `values["${k}"]`, prefix, out);

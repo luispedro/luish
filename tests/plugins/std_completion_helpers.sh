@@ -224,6 +224,15 @@ sh::builtin("run-checks", |argv| {
     for w in lib::check_spec(bad_mode) {
         print("warn3: " + w);
     }
+
+    let parent_dead = #{
+        commands: "run  run it",
+        values: #{"--sub-opt": "none", "--typo": "none"},
+        subs: #{run: #{opts: "--sub-opt VAL  val"}},
+    };
+    for w in lib::check_spec(parent_dead) {
+        print("warn4: " + w);
+    }
 });
 X
 
