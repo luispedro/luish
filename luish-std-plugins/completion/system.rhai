@@ -716,7 +716,7 @@ fn htop() {
             -V, --version  print the version
         `,
         values: #{
-            "-d": "none", "-F": "none", "-n": "none", "-p": "pids", "-u": "users",
+            "-d": "none", "-F": "none", "-H": "none", "-n": "none", "-p": "pids", "-u": "users",
             "-s": [
                 "PID", "USER", "PRIORITY", "NICE", "M_VIRT", "M_RESIDENT", "M_SHARE", "STATE", "PERCENT_CPU",
                 "PERCENT_MEM", "TIME", "Command",

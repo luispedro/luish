@@ -147,7 +147,7 @@ fn copy_opts() {
 }
 
 fn copy_values() {
-    #{"--backup": backup(), "--suffix": "none", "--target-directory": "dirs", "--update": update()}
+    #{"--backup": backup(), "--suffix": "none", "--target-directory": "dirs"}
 }
 
 fn cp() {
@@ -184,6 +184,7 @@ fn cp() {
             "--no-preserve": ["mode", "ownership", "timestamps", "context", "links", "xattr", "all"],
             "--reflink": ["always", "auto", "never"],
             "--sparse": ["always", "auto", "never"],
+            "--update": update(),
             "--context": "none",
         },
     }
@@ -200,7 +201,7 @@ fn mv() {
             -u  equivalent to --update=older
             -Z, --context  set SELinux security context of destination to the default
         `,
-        values: copy_values(),
+        values: copy_values() + #{"--update": update()},
     }
 }
 
@@ -1334,6 +1335,9 @@ fn diff() {
             "--exclude": "none",
             "--ignore-matching-lines": "none",
             "--ifdef": "none",
+            "--GTYPE-group-format": "none",
+            "--line-format": "none",
+            "--LTYPE-line-format": "none",
             "--horizon-lines": "none",
             "--color": when(),
             "--palette": "none",
@@ -1865,10 +1869,7 @@ fn pgrep(kill) {
             "--cgroup": "none",
             "--ns": "pids",
             "--nslist": ["ipc", "mnt", "net", "pid", "user", "uts"],
-            "--signal": "signals",
-            "--queue": "none",
-            "--delimiter": "none",
-        },
+        } + (if kill { #{"--signal": "signals", "--queue": "none"} } else { #{"--delimiter": "none"} }),
         args: ["processes"],
     }
 }

@@ -365,7 +365,9 @@ fn scan(t, words, i, sd, stop, skip) {
             s.args.push(w);
         } else if w == "--" {
             s.ended = true;
-        } else if w.starts_with("--") || sd || option(t, w) != () {
+        } else if w.starts_with("--") || sd || option(t, w) != ()
+            || (w.index_of("=") > 2 && option(t, w.sub_string(0, w.index_of("="))) != ())
+        {
             let eq = w.index_of("=");
             let o = option(t, if eq < 0 { w } else { w.sub_string(0, eq) });
             if o != () {
@@ -519,11 +521,14 @@ fn complete(spec, words, i) {
         // (A word of two letters or more can be one option, as `-nv` for
         // wget.)
         if !cur.starts_with("--") && !sd {
-            return if cur.len() <= 2 || option(t, cur) != () {
-                options(t, cur, sd, strict)
-            } else {
-                bundle(spec, t, line, cur, ctx)
-            };
+            let eq = cur.index_of("=");
+            if !(eq > 2 && option(t, cur.sub_string(0, eq)) != ()) {
+                return if cur.len() <= 2 || option(t, cur) != () {
+                    options(t, cur, sd, strict)
+                } else {
+                    bundle(spec, t, line, cur, ctx)
+                };
+            }
         }
         let eq = cur.index_of("=");
         if eq < 0 {

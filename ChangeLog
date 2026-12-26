@@ -1,4 +1,5 @@
 Unreleased
+    * std.completion: fix `apt-get dist-upgrade`, dead `values` keys, and unmapped non-file options caught by `lib::check_spec`
     * std plugins: remove `env`/`[ -t 1 ]` forks, cache semi-static completion probes, and bound external captures with a 1.5 s timeout
     * std.completion: emit `kind: "dir"` on directory candidates and share `kinds::by_directory` across tar, unzip, and git
     * std.completion: use native `json::read_file` and `toml::read_file` for `package.json`, `Cargo.toml`, `pyproject.toml`, and `pixi.toml`

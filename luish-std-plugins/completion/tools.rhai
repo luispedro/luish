@@ -79,6 +79,16 @@ fn kind(name, cur, words, ctx) {
 }
 
 fn find() {
+    let file_types = [
+        #{value: "f", desc: "regular file"},
+        #{value: "d", desc: "directory"},
+        #{value: "l", desc: "symbolic link"},
+        #{value: "p", desc: "named pipe (FIFO)"},
+        #{value: "s", desc: "socket"},
+        #{value: "b", desc: "block device"},
+        #{value: "c", desc: "character device"},
+        #{value: "D", desc: "door (Solaris)"},
+    ];
     #{
         single_dash: true,
         opts: `
@@ -168,16 +178,8 @@ fn find() {
                 "findutils-default", "ed", "emacs", "gnu-awk", "grep", "posix-awk", "awk", "posix-basic",
                 "posix-egrep", "egrep", "posix-extended", "posix-minimal-basic", "sed",
             ],
-            "-type": [
-                #{value: "f", desc: "regular file"},
-                #{value: "d", desc: "directory"},
-                #{value: "l", desc: "symbolic link"},
-                #{value: "p", desc: "named pipe (FIFO)"},
-                #{value: "s", desc: "socket"},
-                #{value: "b", desc: "block device"},
-                #{value: "c", desc: "character device"},
-                #{value: "D", desc: "door (Solaris)"},
-            ],
+            "-type": file_types,
+            "-xtype": file_types,
             "-fstype": "tools:fstypes",
             "-group": "groups",
             "-user": "users",
@@ -344,7 +346,7 @@ fn sed() {
             --help  display this help and exit
             --version  output version information and exit
         `,
-        values: #{"-e": "none", "-l": "none"},
+        values: #{"-e": "none", "-i": "none", "-l": "none"},
         args: ["none", "files"],
         args_if: #{"-e": ["files"], "-f": ["files"]},
     }
@@ -968,6 +970,7 @@ fn zstd(ext) {
         `,
         values: #{
             "--output-dir-flat": "dirs", "--output-dir-mirror": "dirs",
+            "--fast": "none", "--long": "none",
             "--format": ["zstd", "gzip", "xz", "lzma", "lz4"],
         },
         args: if ext { ["tools:zst"] } else { ["files"] },

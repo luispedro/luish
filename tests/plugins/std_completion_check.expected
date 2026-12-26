@@ -1,0 +1,16 @@
+structural issues: 0
+--- apt-get dist-upgrade 
+status 1
+--- find . -xtype l
+l 	symbolic link
+status 0
+--- cmake -Werror=
+-Werror=deprecated 
+-Werror=dev 
+status 0
+--- sed --in-place=
+status 1
+--- zstd --fast=
+status 1
+--- htop --highlight-changes=
+status 1

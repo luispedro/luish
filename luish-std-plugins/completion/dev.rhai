@@ -619,7 +619,7 @@ fn cmake() {
             "-G": [
                 "Ninja", "Ninja Multi-Config", "Unix Makefiles", "Xcode", "Visual Studio 17 2022", "CodeBlocks - Ninja",
             ],
-            "-T": "none", "-A": "none", "--install-prefix": "dirs", "--preset": "none",
+            "-T": "none", "-A": "none", "--install-prefix": "dirs", "-Werror": ["dev", "deprecated"], "--preset": "none",
             "--list-presets": ["configure", "build", "test", "package", "workflow", "all"],
             "--build": "dirs", "--install": "dirs", "--open": "dirs",
             "--log-level": ["ERROR", "WARNING", "NOTICE", "STATUS", "VERBOSE", "DEBUG", "TRACE"],

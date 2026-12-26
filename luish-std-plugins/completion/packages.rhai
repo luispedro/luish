@@ -275,6 +275,18 @@ fn apt_get() {
         changelog  download and show the changelog of the given package
         indextargets  list the index files apt-get update would download
     `;
+    let subs = #{};
+    for k in [
+        "update", "upgrade", "install", "reinstall", "remove", "purge", "autoremove", "build-dep", "satisfy", "clean",
+        "autoclean", "source", "download", "changelog",
+    ] {
+        subs[k] = s.subs[k];
+    }
+    subs["dist-upgrade"] = #{args: ["none"]};
+    subs["dselect-upgrade"] = #{args: ["none"]};
+    subs["check"] = #{args: ["none"]};
+    subs["indextargets"] = #{args: ["none"]};
+    s.subs = subs;
     s
 }
 

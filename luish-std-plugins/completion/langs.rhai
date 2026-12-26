@@ -691,7 +691,7 @@ fn conda() {
                 --subdir, --platform SUBDIR  search the given subdir
                 --envs  search all environments of the current user
                 --json  report all output as JSON
-            `, args: ["none"]},
+            `, values: #{"--subdir": "none"}, args: ["none"]},
             run: #{opts: env + `
                 --cwd CWD  the current working directory of the command
                 --no-capture-output, --live-stream  don't capture stdout and stderr
@@ -755,7 +755,10 @@ fn conda() {
                 --set KEY VALUE  set a boolean or string key
                 --remove KEY VALUE  remove a configuration value from a list key
                 --remove-key KEY  remove a configuration key (and all its values)
-            `, args: ["none"]},
+            `, values: #{
+                "--show": "none", "--describe": "none", "--get": "none", "--append": "none",
+                "--prepend": "none", "--set": "none", "--remove": "none", "--remove-key": "none",
+            }, args: ["none"]},
             init: #{opts: `
                     --all  initialize all currently available shells
                     --reverse  undo effects of the last conda init
