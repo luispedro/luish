@@ -1,7 +1,6 @@
 //! The fuzz targets, one function each (called by `fuzz_targets/NAME.rs`).
 //! Besides not panicking, each checks what it can of its result.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::ast::{Command, List};
@@ -483,4 +482,31 @@ pub fn printf(data: &[u8]) {
         let _ = crate::builtins::printf::format(sh, fmt, &args);
     });
     let _ = crate::expand::qual::Qualifiers::parse(data);
+}
+
+/// Plugin `json::parse` and `json::stringify`: verifies RFC 8259 parsing
+/// never panics and that every parsed value round-trips identically through
+/// `stringify -> parse -> stringify`.
+pub fn json(data: &[u8]) {
+    let Ok(s) = std::str::from_utf8(data) else {
+        return;
+    };
+    let Some(val) = crate::plugins::json::parse(s) else {
+        return;
+    };
+    let encoded = crate::plugins::json::stringify(&val).expect("parsed JSON must stringify");
+    let reparsed = crate::plugins::json::parse(&encoded).expect("stringified JSON must re-parse");
+    let encoded2 = crate::plugins::json::stringify(&reparsed).expect("re-parsed JSON must stringify");
+    assert_eq!(encoded, encoded2, "JSON stringify not idempotent for {s:?}");
+}
+
+/// Plugin `toml::parse` (including `toml_within_depth_limit` and conversion
+/// into Rhai `Dynamic` values).
+pub fn toml(data: &[u8]) {
+    let Ok(s) = std::str::from_utf8(data) else {
+        return;
+    };
+    if let Some(val) = crate::plugins::toml::parse(s) {
+        let _ = crate::plugins::json::stringify(&val);
+    }
 }

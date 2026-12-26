@@ -1,0 +1,4 @@
+"a.b.c" = [1.5, 2.5]
+[x.y]
+k = '''literal
+multiline'''

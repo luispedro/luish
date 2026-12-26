@@ -1,0 +1,21 @@
+# TOML seed covering tables, inline tables, dotted keys, arrays, strings, and numbers
+title = "luish"
+lit = 'c:\path'
+ml = """
+line "quoted"
+"""
+int = -1_000
+hex = 0xdead_beef
+flt = 2.5
+inf_v = inf
+nan_v = nan
+ok = true
+a.b.c = { d.e = [1, 2, 3], f = "x" }
+
+[package]
+name = "luish"
+keywords = ["shell", "posix"]
+
+[[bin]]
+name = "luish"
+path = "src/main.rs"

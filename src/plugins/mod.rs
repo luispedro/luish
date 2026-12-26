@@ -17,7 +17,7 @@ mod fetch;
 #[cfg(feature = "plugins")]
 mod fs;
 #[cfg(feature = "plugins")]
-mod json;
+pub(crate) mod json;
 #[cfg(feature = "plugins")]
 mod package;
 #[cfg(feature = "plugins")]
@@ -25,7 +25,7 @@ mod rhai;
 #[cfg(feature = "plugins")]
 mod style;
 #[cfg(feature = "plugins")]
-mod toml;
+pub(crate) mod toml;
 #[cfg(feature = "plugins")]
 mod ui;
 #[cfg(feature = "plugins")]

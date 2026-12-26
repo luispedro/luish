@@ -7,18 +7,19 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
-# The same as luish's (../Cargo.toml), without Rhai: the plugins are not
-# fuzzed.
+# The same as luish's (../Cargo.toml).
 [dependencies]
 libfuzzer-sys = "0.4"
 libc = "0.2.189"
 nix = { version = "0.31.3", features = ["process", "signal", "fs", "term", "resource", "user", "dir", "poll"] }
+rhai = { version = "1.26", optional = true, default-features = false, features = ["std", "only_i64"] }
 rustyline = { version = "18.0.1", features = ["buffer-redux"] }
 toml-span = { version = "0.7.1", default-features = false }
 unicode-width = "0.2"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("plugins"))'] }
+[features]
+default = ["plugins"]
+plugins = ["dep:rhai"]
 
 # Not part of luish's package.
 [workspace]
@@ -114,6 +115,20 @@ bench = false
 [[bin]]
 name = "printf"
 path = "fuzz_targets/printf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json"
+path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "toml"
+path = "fuzz_targets/toml.rs"
 test = false
 doc = false
 bench = false
